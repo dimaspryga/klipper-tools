@@ -3,6 +3,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { getSupabasePublicConfig } from "@/lib/supabase/config";
 
 type AuthUser = { id: string; email?: string } | null;
 type AuthContextValue = { user: AuthUser; loading: boolean; signIn: (email: string, password: string) => Promise<void>; signOut: () => Promise<void> };
@@ -11,13 +12,11 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 export function AuthProvider({ children }: { children: ReactNode }) {
   const router = useRouter();
   const [user, setUser] = useState<AuthUser>(null);
-  const [loading, setLoading] = useState(() => Boolean(createSupabaseBrowserClient()));
+  const [loading, setLoading] = useState(() => getSupabasePublicConfig().success);
 
   useEffect(() => {
     const supabase = createSupabaseBrowserClient();
-    if (!supabase) {
-      return;
-    }
+    if (!supabase) return;
     void supabase.auth.getUser().then(({ data }) => {
       setUser(data.user ? { id: data.user.id, email: data.user.email } : null);
       setLoading(false);

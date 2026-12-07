@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { loginSchema } from "@/lib/schemas/clipper.schema";
 import { useAuth } from "@/context/AuthContext";
 import { createSupabaseBrowserClient } from "@/lib/supabase/client";
+import { getSupabasePublicConfig } from "@/lib/supabase/config";
 import { LogIn, Sparkles } from "lucide-react";
 
 export default function LoginPage() {
@@ -14,6 +15,7 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const router = useRouter();
   const { signIn } = useAuth();
+  const supabaseConfig = getSupabasePublicConfig();
   const supabaseConfigured = Boolean(createSupabaseBrowserClient());
 
   async function handleSubmit(event: React.FormEvent) {
@@ -54,7 +56,7 @@ export default function LoginPage() {
         </label>
         {!supabaseConfigured && (
           <p className="mt-4 rounded-lg border border-amber-500/20 bg-amber-500/10 px-3 py-2 text-xs text-amber-300">
-            Konfigurasi Supabase belum tersedia. Isi NEXT_PUBLIC_SUPABASE_URL dan NEXT_PUBLIC_SUPABASE_ANON_KEY.
+            {!supabaseConfig.success && supabaseConfig.error}
           </p>
         )}
         <button disabled={loading || !supabaseConfigured} className="mt-6 flex h-11 w-full items-center justify-center gap-2 rounded-lg bg-violet-500 text-sm font-semibold hover:bg-violet-400 disabled:opacity-50">
