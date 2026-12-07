@@ -129,15 +129,29 @@ def update_project(project_id, values):
 
 def upload_file(local_path, storage_path, content_type):
     encoded_path = quote(storage_path, safe="/")
-    with open(local_path, "rb") as file_handle:
-        api_request(
-            "POST",
-            f"/storage/v1/object/{STORAGE_BUCKET}/{encoded_path}",
-            data=file_handle,
-            content_type=content_type,
-            headers={"x-upsert": "true"},
-            timeout=(30, 600),
-        )
+    for attempt in range(3):
+        try:
+            with open(local_path, "rb") as file_handle:
+                api_request(
+                    "POST",
+                    f"/storage/v1/object/{STORAGE_BUCKET}/{encoded_path}",
+                    data=file_handle,
+                    content_type=content_type,
+                    headers={"x-upsert": "true"},
+                    timeout=(30, 600),
+                )
+            return
+        except (requests.ConnectionError, requests.Timeout):
+            if attempt == 2:
+                raise
+            delay = 2 ** attempt
+            logger.warning(
+                "Koneksi upload ke Supabase terputus untuk %s; mencoba ulang dalam %s detik (%s/3).",
+                storage_path,
+                delay,
+                attempt + 1,
+            )
+            time.sleep(delay)
 
 
 def remove_storage_files(storage_paths):

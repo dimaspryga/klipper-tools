@@ -113,6 +113,29 @@ class SupabaseWorkerTests(unittest.TestCase):
         self.assertEqual(update_job.call_args.args[1]["status"], "cancelled")
         self.assertTrue(update_job.call_args.kwargs["allow_cancel"])
 
+    def test_upload_file_retries_transient_ssl_errors_with_fresh_file_handle(self):
+        with tempfile.TemporaryDirectory() as folder:
+            video = Path(folder) / "clip.mp4"
+            video.write_bytes(b"video")
+            with (
+                patch.object(
+                    supabase_worker,
+                    "api_request",
+                    side_effect=[
+                        supabase_worker.requests.exceptions.SSLError("connection closed"),
+                        None,
+                    ],
+                ) as api_request,
+                patch.object(supabase_worker.time, "sleep") as sleep,
+            ):
+                supabase_worker.upload_file(str(video), "owner/job/clip.mp4", "video/mp4")
+
+        self.assertEqual(api_request.call_count, 2)
+        first_handle = api_request.call_args_list[0].kwargs["data"]
+        second_handle = api_request.call_args_list[1].kwargs["data"]
+        self.assertIsNot(first_handle, second_handle)
+        sleep.assert_called_once_with(1)
+
 
 if __name__ == "__main__":
     unittest.main()
