@@ -182,8 +182,21 @@ export default function DashboardPage() {
                 </ControlSection>
                 <ControlSection title="Metode pemilihan klip">
                   <p className="text-[11px] leading-relaxed text-zinc-400">
-                    Klip dipilih lokal dari aktivitas audio dan pergantian adegan.                     Subtitle ucapan dibuat offline di PC worker; model perlu diunduh saat pertama kali. Periksa dan edit SRT karena transkripsi otomatis bisa salah.
+                    Klip dipilih lokal dari aktivitas audio dan pergantian adegan. Subtitle dibuat offline di PC worker; model perlu diunduh saat pertama kali. Periksa dan edit SRT karena transkripsi otomatis bisa salah.
                   </p>
+                </ControlSection>
+                <ControlSection title="Subtitle">
+                  <SelectControl
+                    label="Bahasa ucapan"
+                    value={workspace.settings.subtitleLanguage}
+                    onChange={(value) => updateSetting("subtitleLanguage", value as "auto" | "id" | "en")}
+                    options={[
+                      { value: "auto", label: "Otomatis" },
+                      { value: "id", label: "Indonesia" },
+                      { value: "en", label: "English" },
+                    ]}
+                  />
+                  <p className="text-[10px] text-zinc-500">Pilih bahasa yang diucapkan di video; pilihan bahasa tidak menerjemahkan ucapan.</p>
                 </ControlSection>
                 <ControlSection title="Render">
                   <Toggle label="Zoom perlahan" checked={workspace.settings.punchZoom} onChange={(value) => updateSetting("punchZoom", value)} />
@@ -522,8 +535,12 @@ function NumberControl({ label, value, onChange, min, max }: { label: string; va
   return <label className="text-[10px] text-zinc-500">{label}<input type="number" min={min} max={max} value={value} onChange={(e) => onChange(Number(e.target.value))} className="mt-1 h-9 w-full rounded-md border border-white/10 bg-black/30 px-2 text-xs text-zinc-200 outline-none" /></label>;
 }
 
-function SelectControl({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: string[] }) {
-  return <label className="block text-[10px] text-zinc-500">{label}<select value={value} onChange={(e) => onChange(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-white/10 bg-[#17181c] px-2 text-xs text-zinc-200 outline-none">{options.map((option) => <option key={option} value={option}>{option}</option>)}</select></label>;
+function SelectControl({ label, value, onChange, options }: { label: string; value: string; onChange: (value: string) => void; options: (string | { value: string; label: string })[] }) {
+  return <label className="block text-[10px] text-zinc-500">{label}<select value={value} onChange={(e) => onChange(e.target.value)} className="mt-1 h-9 w-full rounded-md border border-white/10 bg-[#17181c] px-2 text-xs text-zinc-200 outline-none">{options.map((option) => {
+    const optionValue = typeof option === "string" ? option : option.value;
+    const optionLabel = typeof option === "string" ? option : option.label;
+    return <option key={optionValue} value={optionValue}>{optionLabel}</option>;
+  })}</select></label>;
 }
 
 function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {

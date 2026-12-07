@@ -104,11 +104,13 @@ class VideoWorkerTests(unittest.TestCase):
         self.assertIn("saturation=1.18", video_filter)
         self.assertIn("vignette=PI/5", video_filter)
         self.assertIn("subtitles=filename=", video_filter)
-        self.assertIn("FontSize=67", video_filter)
+        self.assertIn("FontSize=46", video_filter)
+        self.assertIn("Alignment=2,MarginV=86", video_filter)
+        self.assertIn("MarginL=65,MarginR=65", video_filter)
         self.assertIn("force_style=", video_filter)
 
-    def test_transcription_uses_local_cpu_model_and_returns_detected_language(self):
-        calls = {}
+    def test_transcription_accepts_auto_and_selected_language_modes(self):
+        calls = {"transcribe_options": []}
 
         class FakeWhisperModel:
             def __init__(self, model_name, **options):
@@ -117,7 +119,7 @@ class VideoWorkerTests(unittest.TestCase):
 
             def transcribe(self, source, **options):
                 calls["source"] = source
-                calls["transcribe_options"] = options
+                calls["transcribe_options"].append(options)
                 return iter([SimpleNamespace(start=0.5, end=1.5, text=" Halo")]), SimpleNamespace(language="id")
 
         fake_module = ModuleType("faster_whisper")
@@ -127,14 +129,21 @@ class VideoWorkerTests(unittest.TestCase):
             patch.dict(os.environ, {"WHISPER_MODEL": "small"}),
             patch("scripts.video_worker.check_cancelled"),
         ):
-            transcript, language = transcribe_source(Path("source.mp4"))
+            transcript, language = transcribe_source(Path("source.mp4"), "id")
+            transcribe_source(Path("source.mp4"), "auto")
 
         self.assertEqual(language, "id")
         self.assertEqual(transcript, [{"start": 0.5, "end": 1.5, "text": " Halo"}])
         self.assertEqual(calls["model"], "small")
         self.assertEqual(calls["options"], {"device": "cpu", "compute_type": "int8"})
         self.assertEqual(calls["source"], "source.mp4")
-        self.assertEqual(calls["transcribe_options"], {"vad_filter": True, "word_timestamps": False})
+        self.assertEqual(
+            calls["transcribe_options"],
+            [
+                {"vad_filter": True, "word_timestamps": False, "language": "id"},
+                {"vad_filter": True, "word_timestamps": False},
+            ],
+        )
 
     def test_cancel_file_terminates_running_media_command(self):
         with tempfile.TemporaryDirectory() as folder:

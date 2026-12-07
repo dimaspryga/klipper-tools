@@ -41,6 +41,7 @@ export const clipSettingsSchema = z.object({
   aspectRatio: aspectRatioSchema,
   punchZoom: z.boolean(),
   visualStyle: z.enum(["clean", "vibrant", "none"]).default("vibrant"),
+  subtitleLanguage: z.enum(["auto", "id", "en"]).default("auto"),
 });
 
 export type ClipSettings = z.infer<typeof clipSettingsSchema>;

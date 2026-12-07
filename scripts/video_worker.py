@@ -374,7 +374,7 @@ def write_clip_srt(segments, start, end, output_path):
     return bool(cues)
 
 
-def transcribe_source(source):
+def transcribe_source(source, language="auto"):
     try:
         from faster_whisper import WhisperModel
     except ImportError as error:
@@ -386,11 +386,13 @@ def transcribe_source(source):
     model_name = os.environ.get("WHISPER_MODEL", "base").strip() or "base"
     try:
         model = WhisperModel(model_name, device="cpu", compute_type="int8")
-        segments, info = model.transcribe(
-            str(source),
-            vad_filter=True,
-            word_timestamps=False,
-        )
+        transcribe_options = {
+            "vad_filter": True,
+            "word_timestamps": False,
+        }
+        if language != "auto":
+            transcribe_options["language"] = language
+        segments, info = model.transcribe(str(source), **transcribe_options)
         transcript = []
         for segment in segments:
             check_cancelled()
@@ -436,15 +438,18 @@ def build_video_filter(dimensions, settings, subtitle_path=None):
         video_filter += ",eq=contrast=1.03:saturation=1.05"
 
     if subtitle_path:
-        font_size = max(36, min(72, round(height * 0.035)))
+        font_size = max(30, min(46, round(height * 0.024)))
+        vertical_margin = max(36, round(height * 0.045))
+        horizontal_margin = round(width * 0.06)
         subtitle_style = (
             "FontName=Arial,"
             f"FontSize={font_size},"
             "PrimaryColour=&H00FFFFFF,"
             "OutlineColour=&H00001A70,"
             "BackColour=&H80090912,"
-            "BorderStyle=1,Outline=4,Shadow=2,"
-            "Alignment=2,MarginV=100,Bold=1"
+            "BorderStyle=1,Outline=3,Shadow=1,"
+            f"Alignment=2,MarginV={vertical_margin},"
+            f"MarginL={horizontal_margin},MarginR={horizontal_margin},Bold=1"
         )
         escaped_path = escape_filter_path(subtitle_path)
         video_filter += (
@@ -556,6 +561,10 @@ def main():
     if visual_style not in {"clean", "vibrant", "none"}:
         raise ValueError(f"Gaya visual tidak didukung: {visual_style}")
     settings["visualStyle"] = visual_style
+    subtitle_language = settings.get("subtitleLanguage", "auto")
+    if subtitle_language not in {"auto", "id", "en"}:
+        raise ValueError(f"Bahasa subtitle tidak didukung: {subtitle_language}")
+    settings["subtitleLanguage"] = subtitle_language
 
     ffmpeg = find_executable("FFMPEG_PATH", "ffmpeg")
     ffprobe = ffprobe_path(ffmpeg)
@@ -628,7 +637,7 @@ def main():
                 54,
                 "Mentranskripsikan ucapan secara lokal",
             )
-            transcript, transcript_language = transcribe_source(source)
+            transcript, transcript_language = transcribe_source(source, subtitle_language)
 
         dimensions = dimensions_by_ratio[aspect_ratio]
         created = []
@@ -686,6 +695,7 @@ def main():
                 "duration": round(duration),
                 "analysis": "rule-based-audio-activity-and-scene-changes",
                 "transcriptionLanguage": transcript_language,
+                "subtitleLanguage": subtitle_language,
                 "visualStyle": visual_style,
                 "clips": created,
             }, file_handle, ensure_ascii=False)

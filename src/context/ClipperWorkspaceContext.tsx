@@ -18,6 +18,7 @@ const defaultSettings: ClipSettings = {
   aspectRatio: "9:16",
   punchZoom: true,
   visualStyle: "vibrant",
+  subtitleLanguage: "auto",
 };
 
 const Context = createContext<WorkspaceContextValue | null>(null);
