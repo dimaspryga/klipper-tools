@@ -1,57 +1,53 @@
 # Klipper
 
-Production setup: Next.js web app on Vercel, Supabase for authentication/database/private file storage, and the Python video worker on Railway. Supabase stores and queues jobs but does not execute this Python/FFmpeg worker.
+The web app runs on Vercel, authentication/job queue/file storage use Supabase, and the Python/FFmpeg worker runs on your own Windows PC or server. The worker polls Supabase over outbound HTTPS; no public port is required. Your computer/server must remain on and connected for jobs to be processed.
 
 ## 1. Configure Supabase
 
 1. Run the single `supabase-schema.sql` file in the Supabase SQL Editor. It creates the tables and bucket, adds the archive path, and defines the service-role-only atomic queue claim function. It is safe to run again.
 2. In **Project Settings > API**, copy the Project URL and Publishable key. Create the first user in **Authentication > Users**.
 
-## 2. Deploy the web app
+## 2. Configure the deployed web app
 
-Set these variables in Vercel for the required environments, then redeploy:
+Set these variables in Vercel, then redeploy:
 
 ```env
 NEXT_PUBLIC_SUPABASE_URL=https://your-project-ref.supabase.co
 NEXT_PUBLIC_SUPABASE_ANON_KEY=your-supabase-publishable-key
 ```
 
-Use the Project URL, not the Supabase dashboard URL. Never add the secret/service-role key to a `NEXT_PUBLIC_` variable or the Vercel web app.
+Use the Project URL, not the Supabase dashboard URL. Do not put a secret/service-role key in Vercel or a `NEXT_PUBLIC_` variable.
 
-## 3. Deploy the Railway worker
+## 3. Run the worker on your own Windows computer/server
 
-1. Create a Railway service from this repository.
-2. In the service build settings, select **Dockerfile** and set the Dockerfile path to `Dockerfile.worker`.
-3. Set these Railway variables:
+1. Clone or pull this repository onto the computer that will process clips.
+2. Install Python 3.12 and FFmpeg. Make sure `ffmpeg -version` works in PowerShell, or set `FFMPEG_PATH` to the full path of `ffmpeg.exe`.
+3. Install the worker dependencies:
 
-   ```env
-   SUPABASE_URL=https://your-project-ref.supabase.co
-   SUPABASE_SERVICE_ROLE_KEY=your-rotated-server-only-secret-key
-   WHISPER_MODEL=base
-   JOB_POLL_SECONDS=3
+   ```powershell
+   py -3.12 -m pip install -r requirements-worker.txt
    ```
 
-4. Deploy and check the Railway logs for `Railway worker aktif; polling antrean Supabase`.
+4. In PowerShell, set the Supabase Project URL and a **newly rotated** server-only secret key, then start the worker:
 
-The worker claims jobs from `processing_jobs`, runs Python/FFmpeg, uploads MP4/SRT/ZIP files to the private `clips-output` bucket, and writes clip metadata back to `generated_clips`. Keep only one worker replica unless you have checked the Railway resource limits for concurrent Whisper jobs.
+   ```powershell
+   $env:SUPABASE_URL = "https://your-project-ref.supabase.co"
+   $env:SUPABASE_SERVICE_ROLE_KEY = "your-new-server-only-secret-key"
+   $env:WHISPER_MODEL = "base"
+   py -3.12 scripts/supabase_worker.py
+   ```
 
-## Local development
+5. Keep that terminal open. The log should show `Worker aktif; polling antrean Supabase`. The Vercel website puts jobs in Supabase; this worker claims them, runs Python/FFmpeg, uploads MP4/SRT/ZIP to the private `clips-output` bucket, and stores clip metadata in `generated_clips`.
 
-Install Node.js, Python 3.12, and FFmpeg. Make sure `ffmpeg -version` works, then run:
+The service-role key stays only on your worker computer/server. Never commit it, share it, or add a `NEXT_PUBLIC_` prefix. Jobs will remain queued while the worker computer is off.
+
+## Local web development
+
+Copy `.env.example` to `.env.local`, fill in the Project URL and Publishable key, then run:
 
 ```powershell
 npm install
-py -3.12 -m pip install -r requirements-worker.txt
-Copy-Item .env.example .env.local
 npm run dev
 ```
 
-For local web development, put the Supabase Project URL and Publishable key in `.env.local`, then open `http://localhost:3000`. To process local jobs, start the worker in a second PowerShell terminal:
-
-```powershell
-$env:SUPABASE_URL = "https://your-project-ref.supabase.co"
-$env:SUPABASE_SERVICE_ROLE_KEY = "your-new-server-only-secret-key"
-py -3.12 scripts/railway_worker.py
-```
-
-Set the worker secret in Railway's service variables for production; do not commit it or put it in a `NEXT_PUBLIC_` variable.
+Open `http://localhost:3000` to use the local web app. The worker can run in a separate PowerShell terminal using the same command above.

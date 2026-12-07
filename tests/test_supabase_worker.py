@@ -4,10 +4,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from scripts import railway_worker
+from scripts import supabase_worker
 
 
-class RailwayWorkerTests(unittest.TestCase):
+class SupabaseWorkerTests(unittest.TestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.output_root = Path(self.temp_dir.name)
@@ -63,14 +63,14 @@ class RailwayWorkerTests(unittest.TestCase):
             "styleName": "hormozi",
         }
         with (
-            patch.object(railway_worker, "OUTPUT_ROOT", self.output_root),
-            patch.object(railway_worker.subprocess, "Popen", side_effect=self.fake_process([clip])),
-            patch.object(railway_worker, "upload_file") as upload_file,
-            patch.object(railway_worker, "update_job") as update_job,
-            patch.object(railway_worker, "update_project") as update_project,
-            patch.object(railway_worker, "api_request") as api_request,
+            patch.object(supabase_worker, "OUTPUT_ROOT", self.output_root),
+            patch.object(supabase_worker.subprocess, "Popen", side_effect=self.fake_process([clip])),
+            patch.object(supabase_worker, "upload_file") as upload_file,
+            patch.object(supabase_worker, "update_job") as update_job,
+            patch.object(supabase_worker, "update_project") as update_project,
+            patch.object(supabase_worker, "api_request") as api_request,
         ):
-            railway_worker.process_job(self.job)
+            supabase_worker.process_job(self.job)
 
         self.assertEqual(upload_file.call_count, 3)
         self.assertEqual(api_request.call_args.args[:2], ("POST", "/rest/v1/generated_clips"))
@@ -81,15 +81,15 @@ class RailwayWorkerTests(unittest.TestCase):
 
     def test_empty_manifest_marks_job_failed_without_uploading(self):
         with (
-            patch.object(railway_worker, "OUTPUT_ROOT", self.output_root),
-            patch.object(railway_worker.subprocess, "Popen", side_effect=self.fake_process([])),
-            patch.object(railway_worker, "upload_file") as upload_file,
-            patch.object(railway_worker, "update_job") as update_job,
-            patch.object(railway_worker, "update_project") as update_project,
-            patch.object(railway_worker, "api_request"),
+            patch.object(supabase_worker, "OUTPUT_ROOT", self.output_root),
+            patch.object(supabase_worker.subprocess, "Popen", side_effect=self.fake_process([])),
+            patch.object(supabase_worker, "upload_file") as upload_file,
+            patch.object(supabase_worker, "update_job") as update_job,
+            patch.object(supabase_worker, "update_project") as update_project,
+            patch.object(supabase_worker, "api_request"),
             self.assertLogs("klipper-worker", level="ERROR"),
         ):
-            railway_worker.process_job(self.job)
+            supabase_worker.process_job(self.job)
 
         upload_file.assert_not_called()
         self.assertEqual(update_project.call_args.args[1]["status"], "failed")

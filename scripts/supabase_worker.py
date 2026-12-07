@@ -30,7 +30,7 @@ running = True
 
 def service_headers(content_type="application/json"):
     if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
-        raise RuntimeError("SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY harus diatur pada Railway")
+        raise RuntimeError("SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY harus diatur pada komputer worker.")
     return {
         "apikey": SUPABASE_SERVICE_ROLE_KEY,
         "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
@@ -284,14 +284,14 @@ def stop_worker(_signum, _frame):
 
 def main():
     if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
-        raise RuntimeError("Atur SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY pada environment Railway.")
+        raise RuntimeError("Atur SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY pada komputer worker.")
     parsed_url = urlparse(SUPABASE_URL)
     if parsed_url.scheme not in {"http", "https"} or not parsed_url.netloc or parsed_url.path.startswith("/dashboard/"):
         raise RuntimeError("SUPABASE_URL harus berupa Project URL Supabase, bukan URL dashboard.")
 
     signal.signal(signal.SIGTERM, stop_worker)
     signal.signal(signal.SIGINT, stop_worker)
-    logger.info("Railway worker aktif; polling antrean Supabase")
+    logger.info("Worker aktif; polling antrean Supabase")
 
     while running:
         try:

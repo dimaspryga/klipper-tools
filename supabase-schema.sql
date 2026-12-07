@@ -102,7 +102,7 @@ begin
   update public.processing_jobs
     set status = 'downloading',
         progress = 5,
-        step = 'Worker Railway mengambil job',
+        step = 'Worker mengambil job',
         error = null,
         updated_at = now()
     where id = claimed_job.id
