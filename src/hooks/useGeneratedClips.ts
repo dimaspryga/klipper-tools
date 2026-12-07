@@ -11,6 +11,7 @@ export type GeneratedClip = {
   createdAt: string;
   favorite: boolean;
   url: string;
+  srtUrl: string;
 };
 
 export function useGeneratedClips() {

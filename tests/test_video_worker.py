@@ -1,17 +1,23 @@
+import os
 import sys
 import tempfile
 import threading
 import unittest
 from pathlib import Path
+from types import ModuleType, SimpleNamespace
 from unittest.mock import patch
 
 from scripts.video_worker import (
     ProcessingCancelled,
     active_intervals,
+    build_video_filter,
     choose_clip_windows,
     download_source,
+    format_srt_timestamp,
     parse_silence_intervals,
     run_command,
+    transcribe_source,
+    write_clip_srt,
 )
 
 
@@ -65,6 +71,70 @@ class VideoWorkerTests(unittest.TestCase):
         self.assertEqual(len(clips), 1)
         self.assertLessEqual(clips[0]["start"], 45)
         self.assertGreaterEqual(clips[0]["end"], 60)
+
+    def test_srt_is_clipped_and_rebased_to_each_clip(self):
+        with tempfile.TemporaryDirectory() as folder:
+            subtitle_path = Path(folder) / "subtitles" / "clip-1.srt"
+            has_captions = write_clip_srt(
+                [
+                    {"start": 1.0, "end": 2.5, "text": " first line "},
+                    {"start": 2.5, "end": 4.0, "text": "second line"},
+                    {"start": 5.0, "end": 6.0, "text": "outside clip"},
+                ],
+                1.5,
+                4.0,
+                subtitle_path,
+            )
+
+            self.assertTrue(has_captions)
+            self.assertEqual(
+                subtitle_path.read_text(encoding="utf-8-sig"),
+                "1\n00:00:00,000 --> 00:00:01,000\nfirst line\n\n"
+                "2\n00:00:01,000 --> 00:00:02,500\nsecond line\n\n",
+            )
+            self.assertEqual(format_srt_timestamp(3661.234), "01:01:01,234")
+
+    def test_vibrant_filter_adds_caption_style_and_color_effects(self):
+        video_filter = build_video_filter(
+            (1080, 1920),
+            {"punchZoom": False, "visualStyle": "vibrant"},
+            Path("captions.srt"),
+        )
+
+        self.assertIn("saturation=1.18", video_filter)
+        self.assertIn("vignette=PI/5", video_filter)
+        self.assertIn("subtitles=filename=", video_filter)
+        self.assertIn("FontSize=67", video_filter)
+        self.assertIn("force_style=", video_filter)
+
+    def test_transcription_uses_local_cpu_model_and_returns_detected_language(self):
+        calls = {}
+
+        class FakeWhisperModel:
+            def __init__(self, model_name, **options):
+                calls["model"] = model_name
+                calls["options"] = options
+
+            def transcribe(self, source, **options):
+                calls["source"] = source
+                calls["transcribe_options"] = options
+                return iter([SimpleNamespace(start=0.5, end=1.5, text=" Halo")]), SimpleNamespace(language="id")
+
+        fake_module = ModuleType("faster_whisper")
+        fake_module.WhisperModel = FakeWhisperModel
+        with (
+            patch.dict(sys.modules, {"faster_whisper": fake_module}),
+            patch.dict(os.environ, {"WHISPER_MODEL": "small"}),
+            patch("scripts.video_worker.check_cancelled"),
+        ):
+            transcript, language = transcribe_source(Path("source.mp4"))
+
+        self.assertEqual(language, "id")
+        self.assertEqual(transcript, [{"start": 0.5, "end": 1.5, "text": " Halo"}])
+        self.assertEqual(calls["model"], "small")
+        self.assertEqual(calls["options"], {"device": "cpu", "compute_type": "int8"})
+        self.assertEqual(calls["source"], "source.mp4")
+        self.assertEqual(calls["transcribe_options"], {"vad_filter": True, "word_timestamps": False})
 
     def test_cancel_file_terminates_running_media_command(self):
         with tempfile.TemporaryDirectory() as folder:

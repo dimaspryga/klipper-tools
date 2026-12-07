@@ -40,6 +40,7 @@ export const clipSettingsSchema = z.object({
   durationRange: z.enum(["15-30s", "30-60s", "60-90s"]),
   aspectRatio: aspectRatioSchema,
   punchZoom: z.boolean(),
+  visualStyle: z.enum(["clean", "vibrant", "none"]).default("vibrant"),
 });
 
 export type ClipSettings = z.infer<typeof clipSettingsSchema>;

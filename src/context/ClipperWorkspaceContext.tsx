@@ -17,6 +17,7 @@ const defaultSettings: ClipSettings = {
   durationRange: "30-60s",
   aspectRatio: "9:16",
   punchZoom: true,
+  visualStyle: "vibrant",
 };
 
 const Context = createContext<WorkspaceContextValue | null>(null);

@@ -182,11 +182,17 @@ export default function DashboardPage() {
                 </ControlSection>
                 <ControlSection title="Metode pemilihan klip">
                   <p className="text-[11px] leading-relaxed text-zinc-400">
-                    Pemilihan lokal memakai tingkat audio aktif dan pergantian adegan. Ini heuristik teknis, bukan pemahaman isi atau jaminan viral. Tidak ada transkripsi, subtitle, atau terjemahan otomatis.
+                    Klip dipilih lokal dari aktivitas audio dan pergantian adegan.                     Subtitle ucapan dibuat offline di PC worker; model perlu diunduh saat pertama kali. Periksa dan edit SRT karena transkripsi otomatis bisa salah.
                   </p>
                 </ControlSection>
                 <ControlSection title="Render">
                   <Toggle label="Zoom perlahan" checked={workspace.settings.punchZoom} onChange={(value) => updateSetting("punchZoom", value)} />
+                  <SelectControl
+                    label="Gaya efek"
+                    value={workspace.settings.visualStyle[0].toUpperCase() + workspace.settings.visualStyle.slice(1)}
+                    onChange={(value) => updateSetting("visualStyle", value.toLowerCase() as "clean" | "vibrant" | "none")}
+                    options={["Vibrant", "Clean", "None"]}
+                  />
                 </ControlSection>
               </aside>
             </motion.section>
@@ -221,11 +227,11 @@ export default function DashboardPage() {
                         <button className="grid h-10 w-10 place-items-center rounded-full bg-white/90 text-black"><Play size={16} fill="currentColor" /></button>
                       )}
                       <span className="absolute left-2 top-2 rounded bg-black/70 px-2 py-1 text-[10px]">{clip.aspectRatio}</span>
-                      <p className="absolute bottom-[20%] inset-x-5 text-center text-lg font-black text-white drop-shadow-lg">{clip.hook}</p>
                     </div>
                     <div className="p-3"><h3 className="truncate text-sm font-semibold">{clip.title}</h3><p className="mt-1 text-[11px] text-zinc-500">{clip.duration}s · {clip.aspectRatio}</p>
-                      <div className="mt-3 grid grid-cols-2 gap-1">
+                      <div className="mt-3 grid grid-cols-3 gap-1">
                         <ActionButton icon={<Download size={13} />} label="MP4" onClick={() => clip.url && window.open(clip.url, "_blank", "noopener,noreferrer")} />
+                        {clip.srtUrl && <a href={clip.srtUrl} className="h-8 rounded-md border border-white/[0.08] flex items-center justify-center gap-1 text-[9px] text-zinc-400 hover:bg-white/5">SRT</a>}
                         <ActionButton icon={<Trash2 size={13} />} label="Hapus" onClick={async () => {
                           const response = await fetch(`/api/clips/${clip.id}`, { method: "DELETE" });
                           if (!response.ok) {
@@ -333,6 +339,8 @@ function ProcessingLoader({
   onRetry: () => void;
 }) {
   const [now, setNow] = useState(0);
+  const activityEndRef = useRef<HTMLLIElement>(null);
+  const latestActivityId = activity[activity.length - 1]?.id;
   const stages = [
     { key: "downloading", label: "Mengambil video" },
     { key: "analyzing", label: "Menganalisis aktivitas audio dan adegan" },
@@ -349,6 +357,10 @@ function ProcessingLoader({
     const timer = window.setInterval(() => setNow(Date.now()), 5000);
     return () => window.clearInterval(timer);
   }, []);
+
+  useEffect(() => {
+    activityEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [latestActivityId]);
 
   return (
     <motion.div
@@ -467,7 +479,7 @@ function ProcessingLoader({
           <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold text-zinc-200">
             <Activity size={14} /> Log activity
           </h3>
-          <ol aria-live="polite" className="max-h-40 space-y-2 overflow-y-auto">
+          <ol aria-live="polite" className="activity-log max-h-40 space-y-2 overflow-y-scroll overscroll-contain">
             {activity.length ? activity.slice(-12).map((event) => (
               <li key={event.id} className="flex gap-2 text-[11px] leading-relaxed">
                 <time className="shrink-0 font-mono text-zinc-500">
@@ -480,6 +492,7 @@ function ProcessingLoader({
             )) : (
               <li className="text-[11px] text-zinc-500">Belum ada activity dari worker.</li>
             )}
+            <li ref={activityEndRef} aria-hidden="true" className="h-px" />
           </ol>
         </section>
 

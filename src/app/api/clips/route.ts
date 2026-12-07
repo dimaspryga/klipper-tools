@@ -37,7 +37,7 @@ export async function GET() {
     if (row.caption_srt_id) {
       const { data, error: srtError } = await supabase.storage
         .from(STORAGE_BUCKET)
-        .createSignedUrl(row.caption_srt_id, SIGNED_URL_SECONDS);
+        .createSignedUrl(row.caption_srt_id, SIGNED_URL_SECONDS, { download: `${row.id}.srt` });
       if (srtError) {
         console.error("Gagal membuat URL subtitle ID:", srtError);
         return NextResponse.json({ error: "Gagal menyiapkan subtitle" }, { status: 500 });
@@ -69,6 +69,7 @@ export async function GET() {
       createdAt: row.created_at,
       favorite: row.favorite,
       url: video.signedUrl,
+      srtUrl: srtIdUrl,
       srtId: row.caption_srt_id ?? "",
       srtEn: row.caption_srt_en ?? "",
       srtIdUrl,

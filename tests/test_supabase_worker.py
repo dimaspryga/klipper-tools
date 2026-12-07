@@ -2,6 +2,7 @@ import json
 import tempfile
 import threading
 import unittest
+import zipfile
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -52,6 +53,10 @@ class SupabaseWorkerTests(unittest.TestCase):
             )
             for clip in clips:
                 (output_dir / clip["mp4"]).write_bytes(b"video")
+                if clip.get("srt"):
+                    subtitle_path = output_dir / clip["srt"]
+                    subtitle_path.parent.mkdir(parents=True, exist_ok=True)
+                    subtitle_path.write_text("1\n00:00:00,000 --> 00:00:01,000\nHello\n", encoding="utf-8")
             return Mock(poll=Mock(return_value=0), wait=Mock(return_value=0))
 
         return start
@@ -63,11 +68,19 @@ class SupabaseWorkerTests(unittest.TestCase):
             "hook": "Clip hook",
             "aspectRatio": "9:16",
             "duration": 20,
+            "srt": "subtitles/clip-1.srt",
         }
+        archive_entries = []
+
+        def capture_uploaded_archive(local_path, _storage_path, content_type):
+            if content_type == "application/zip":
+                with zipfile.ZipFile(local_path) as archive:
+                    archive_entries.extend(archive.namelist())
+
         with (
             patch.object(supabase_worker, "OUTPUT_ROOT", self.output_root),
             patch.object(supabase_worker.subprocess, "Popen", side_effect=self.fake_process([clip])),
-            patch.object(supabase_worker, "upload_file") as upload_file,
+            patch.object(supabase_worker, "upload_file", side_effect=capture_uploaded_archive) as upload_file,
             patch.object(supabase_worker, "update_job") as update_job,
             patch.object(supabase_worker, "update_project") as update_project,
             patch.object(supabase_worker, "api_request") as api_request,
@@ -76,9 +89,12 @@ class SupabaseWorkerTests(unittest.TestCase):
         ):
             supabase_worker.process_job(self.job)
 
-        self.assertEqual(upload_file.call_count, 2)
+        self.assertEqual(upload_file.call_count, 3)
+        self.assertEqual(upload_file.call_args_list[1].args[1], "owner-id/job-id/subtitles/clip-1.srt")
+        self.assertIn("subtitles/clip-1.srt", archive_entries)
         self.assertEqual(api_request.call_args.args[:2], ("POST", "/rest/v1/generated_clips"))
         self.assertEqual(api_request.call_args.kwargs["json"][0]["storage_path"], "owner-id/job-id/clip-1.mp4")
+        self.assertEqual(api_request.call_args.kwargs["json"][0]["caption_srt_id"], "owner-id/job-id/subtitles/clip-1.srt")
         self.assertEqual(api_request.call_args.kwargs["json"][0]["language_mode"], "none")
         self.assertEqual(update_project.call_args.args[1]["status"], "completed")
         self.assertEqual(update_job.call_args.args[1]["status"], "completed")

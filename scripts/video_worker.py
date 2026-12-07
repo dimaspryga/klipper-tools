@@ -338,6 +338,123 @@ def format_time(value):
     return f"{minutes:02d}:{seconds:02d}"
 
 
+def format_srt_timestamp(value):
+    milliseconds = max(0, round(value * 1000))
+    hours, remainder = divmod(milliseconds, 3_600_000)
+    minutes, remainder = divmod(remainder, 60_000)
+    seconds, milliseconds = divmod(remainder, 1000)
+    return f"{hours:02d}:{minutes:02d}:{seconds:02d},{milliseconds:03d}"
+
+
+def write_clip_srt(segments, start, end, output_path):
+    cues = []
+    for segment in segments:
+        text = segment["text"].strip()
+        segment_start = max(start, segment["start"])
+        segment_end = min(end, segment["end"])
+        if not text or segment_end <= segment_start:
+            continue
+        cues.append(
+            (
+                segment_start - start,
+                segment_end - start,
+                text,
+            )
+        )
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    with output_path.open("w", encoding="utf-8-sig", newline="\n") as file_handle:
+        for index, (cue_start, cue_end, text) in enumerate(cues, start=1):
+            file_handle.write(
+                f"{index}\n"
+                f"{format_srt_timestamp(cue_start)} --> {format_srt_timestamp(cue_end)}\n"
+                f"{text}\n\n"
+            )
+
+    return bool(cues)
+
+
+def transcribe_source(source):
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError as error:
+        raise RuntimeError(
+            "Subtitle otomatis memerlukan faster-whisper. Jalankan "
+            "'py -3.12 -m pip install -r requirements-worker.txt' pada PC worker."
+        ) from error
+
+    model_name = os.environ.get("WHISPER_MODEL", "base").strip() or "base"
+    try:
+        model = WhisperModel(model_name, device="cpu", compute_type="int8")
+        segments, info = model.transcribe(
+            str(source),
+            vad_filter=True,
+            word_timestamps=False,
+        )
+        transcript = []
+        for segment in segments:
+            check_cancelled()
+            transcript.append({
+                "start": float(segment.start),
+                "end": float(segment.end),
+                "text": segment.text,
+            })
+    except ProcessingCancelled:
+        raise
+    except Exception as error:
+        raise RuntimeError(
+            f"Transkripsi lokal gagal memakai model '{model_name}': {error}"
+        ) from error
+    return transcript, getattr(info, "language", None)
+
+
+def escape_filter_path(path):
+    return (
+        Path(path).resolve().as_posix()
+        .replace("\\", "\\\\")
+        .replace(":", "\\:")
+        .replace("'", "\\'")
+        .replace(",", "\\,")
+        .replace("[", "\\[")
+        .replace("]", "\\]")
+    )
+
+
+def build_video_filter(dimensions, settings, subtitle_path=None):
+    width, height = dimensions
+    video_filter = (
+        f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+        f"crop={width}:{height},setsar=1"
+    )
+    if settings.get("punchZoom", False):
+        video_filter += f",zoompan=z='min(zoom+0.001,1.08)':d=1:s={width}x{height}:fps=30"
+
+    visual_style = settings.get("visualStyle", "vibrant")
+    if visual_style == "vibrant":
+        video_filter += ",eq=contrast=1.08:saturation=1.18,vignette=PI/5"
+    elif visual_style == "clean":
+        video_filter += ",eq=contrast=1.03:saturation=1.05"
+
+    if subtitle_path:
+        font_size = max(36, min(72, round(height * 0.035)))
+        subtitle_style = (
+            "FontName=Arial,"
+            f"FontSize={font_size},"
+            "PrimaryColour=&H00FFFFFF,"
+            "OutlineColour=&H00001A70,"
+            "BackColour=&H80090912,"
+            "BorderStyle=1,Outline=4,Shadow=2,"
+            "Alignment=2,MarginV=100,Bold=1"
+        )
+        escaped_path = escape_filter_path(subtitle_path)
+        video_filter += (
+            f",subtitles=filename='{escaped_path}':"
+            f"force_style='{subtitle_style}'"
+        )
+
+    return video_filter + ",format=yuv420p"
+
+
 def download_source(url, workdir, on_progress=None):
     output_template = str(workdir / "source.%(ext)s")
     def handle_output_line(line):
@@ -378,15 +495,8 @@ def download_source(url, workdir, on_progress=None):
     return source, metadata
 
 
-def render_clip(ffmpeg, source, output, start, end, settings, dimensions):
-    width, height = dimensions
-    video_filter = (
-        f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-        f"crop={width}:{height},setsar=1"
-    )
-    if settings.get("punchZoom", False):
-        video_filter += f",zoompan=z='min(zoom+0.001,1.08)':d=1:s={width}x{height}:fps=30"
-    video_filter += ",format=yuv420p"
+def render_clip(ffmpeg, source, output, start, end, settings, dimensions, subtitle_path=None):
+    video_filter = build_video_filter(dimensions, settings, subtitle_path)
     output_text = run_command(
         [
             ffmpeg,
@@ -442,6 +552,10 @@ def main():
     duration_range = settings.get("durationRange")
     if not isinstance(target_count, int) or isinstance(target_count, bool):
         raise ValueError("Jumlah klip tidak valid.")
+    visual_style = settings.get("visualStyle", "vibrant")
+    if visual_style not in {"clean", "vibrant", "none"}:
+        raise ValueError(f"Gaya visual tidak didukung: {visual_style}")
+    settings["visualStyle"] = visual_style
 
     ffmpeg = find_executable("FFMPEG_PATH", "ffmpeg")
     ffprobe = ffprobe_path(ffmpeg)
@@ -503,8 +617,22 @@ def main():
         if not clips:
             raise RuntimeError("Tidak ada segmen video yang dapat dibuat menjadi klip.")
 
+        transcript = []
+        transcript_language = None
+        if has_audio:
+            write_status(
+                args.job_id,
+                args.owner_id,
+                args.project_id,
+                "analyzing",
+                54,
+                "Mentranskripsikan ucapan secara lokal",
+            )
+            transcript, transcript_language = transcribe_source(source)
+
         dimensions = dimensions_by_ratio[aspect_ratio]
         created = []
+        subtitles_dir = output_dir / "subtitles"
         title = metadata.get("title") or "Video"
         channel = metadata.get("channel") or metadata.get("uploader") or "Unknown channel"
         for index, clip in enumerate(clips, start=1):
@@ -514,6 +642,9 @@ def main():
             time_range = f"{format_time(start)}–{format_time(end)}"
             filename = f"clip-{index}.mp4"
             output = output_dir / filename
+            subtitle_filename = f"clip-{index}.srt"
+            subtitle_path = subtitles_dir / subtitle_filename
+            write_clip_srt(transcript, start, end, subtitle_path)
 
             write_status(
                 args.job_id,
@@ -523,7 +654,16 @@ def main():
                 62 + int((index - 1) / max(1, len(clips)) * 32),
                 f"Merender klip {index}/{len(clips)}",
             )
-            render_clip(ffmpeg, source, output, start, end, settings, dimensions)
+            render_clip(
+                ffmpeg,
+                source,
+                output,
+                start,
+                end,
+                settings,
+                dimensions,
+                subtitle_path if has_audio else None,
+            )
             check_cancelled()
             created.append({
                 "id": f"{args.job_id}-{index}",
@@ -534,6 +674,7 @@ def main():
                 "sourceStart": round(start, 3),
                 "sourceEnd": round(end, 3),
                 "mp4": filename,
+                "srt": f"subtitles/{subtitle_filename}" if has_audio else None,
                 "createdAt": datetime.now(timezone.utc).isoformat(),
             })
 
@@ -544,6 +685,8 @@ def main():
                 "channel": channel,
                 "duration": round(duration),
                 "analysis": "rule-based-audio-activity-and-scene-changes",
+                "transcriptionLanguage": transcript_language,
+                "visualStyle": visual_style,
                 "clips": created,
             }, file_handle, ensure_ascii=False)
         write_status(args.job_id, args.owner_id, args.project_id, "completed", 100, "Selesai")

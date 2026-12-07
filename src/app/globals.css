@@ -9,3 +9,4 @@ button, input, select { font: inherit; }
 ::-webkit-scrollbar-track { background: #111214; }
 ::-webkit-scrollbar-thumb { background: #34363b; border-radius: 999px; }
 .studio-grid { background-image: linear-gradient(rgba(255,255,255,.018) 1px, transparent 1px), linear-gradient(90deg, rgba(255,255,255,.018) 1px, transparent 1px); background-size: 24px 24px; }
+.activity-log { scrollbar-gutter: stable; }

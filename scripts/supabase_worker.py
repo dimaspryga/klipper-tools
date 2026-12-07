@@ -390,7 +390,7 @@ def process_job(job):
                 uploaded_paths.append(video_storage_path)
                 archive.write(video_path, video_name)
 
-                clip_rows.append({
+                clip_row = {
                     "owner_id": owner_id,
                     "project_id": project_id,
                     "title": clip["title"],
@@ -398,8 +398,23 @@ def process_job(job):
                     "language_mode": "none",
                     "aspect_ratio": clip["aspectRatio"],
                     "duration": clip["duration"],
+                    "style_name": str(manifest.get("visualStyle", "vibrant")).title(),
                     "storage_path": video_storage_path,
-                })
+                }
+
+                subtitle_name = clip.get("srt")
+                if subtitle_name:
+                    subtitle_path = output_dir / subtitle_name
+                    if not subtitle_path.is_file():
+                        raise RuntimeError(f"File subtitle tidak ditemukan: {subtitle_name}")
+                    subtitle_storage_path = f"{owner_id}/{job_id}/{subtitle_name}"
+                    record_activity(job_id, owner_id, f"Mengunggah subtitle klip {index}/{len(clips)}.")
+                    upload_file(subtitle_path, subtitle_storage_path, "application/x-subrip")
+                    uploaded_paths.append(subtitle_storage_path)
+                    archive.write(subtitle_path, subtitle_name)
+                    clip_row["caption_srt_id"] = subtitle_storage_path
+
+                clip_rows.append(clip_row)
 
         ensure_job_not_cancelled(job_id)
         record_activity(job_id, owner_id, "Mengunggah arsip ZIP.")
