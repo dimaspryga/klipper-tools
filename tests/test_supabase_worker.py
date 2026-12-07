@@ -22,6 +22,16 @@ class SupabaseWorkerTests(unittest.TestCase):
     def tearDown(self):
         self.temp_dir.cleanup()
 
+    def test_api_request_includes_http_error_body(self):
+        response = Mock(text='{"message":"MIME type application/zip is not allowed"}')
+        response.raise_for_status.side_effect = supabase_worker.requests.HTTPError("400 Client Error")
+        with (
+            patch.object(supabase_worker, "service_headers", return_value={}),
+            patch.object(supabase_worker.requests, "request", return_value=response),
+            self.assertRaisesRegex(supabase_worker.requests.HTTPError, "MIME type application/zip is not allowed"),
+        ):
+            supabase_worker.api_request("POST", "/storage/v1/object/clips-output/test.zip")
+
     def fake_process(self, clips):
         def start(command, **_kwargs):
             output_dir = self.output_root / command[command.index("--job-id") + 1]

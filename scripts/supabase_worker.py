@@ -53,7 +53,16 @@ def api_request(method, path, **kwargs):
         timeout=timeout,
         **kwargs,
     )
-    response.raise_for_status()
+    try:
+        response.raise_for_status()
+    except requests.HTTPError as error:
+        detail = response.text.strip()
+        if detail:
+            raise requests.HTTPError(
+                f"{error}: {detail[:1000]}",
+                response=response,
+            ) from error
+        raise
     return response
 
 

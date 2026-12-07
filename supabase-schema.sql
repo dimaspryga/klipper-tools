@@ -201,8 +201,11 @@ with check (
 grant select, insert on public.processing_job_events to authenticated;
 grant insert on public.processing_job_events to service_role;
 
-insert into storage.buckets (id, name, public) values ('clips-output', 'clips-output', false)
-on conflict (id) do nothing;
+insert into storage.buckets (id, name, public, allowed_mime_types)
+values ('clips-output', 'clips-output', false, array['video/mp4', 'application/zip'])
+on conflict (id) do update
+set public = excluded.public,
+    allowed_mime_types = array['video/mp4', 'application/zip'];
 
 drop policy if exists "owners read clips output" on storage.objects;
 create policy "owners read clips output" on storage.objects for select
