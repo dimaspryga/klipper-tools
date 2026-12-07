@@ -17,7 +17,7 @@ export async function GET(
 
   const { data: job, error } = await supabase
     .from("processing_jobs")
-    .select("id,status,progress,step,error,cancel_requested,created_at,updated_at")
+    .select("id,status,progress,step,error,archive_path,local_archive_path,cancel_requested,created_at,updated_at")
     .eq("id", id)
     .maybeSingle();
   if (error) {

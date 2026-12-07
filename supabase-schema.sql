@@ -66,6 +66,7 @@ create table if not exists public.processing_jobs (
   step text,
   error text,
   archive_path text,
+  local_archive_path text,
   cancel_requested boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
@@ -73,6 +74,8 @@ create table if not exists public.processing_jobs (
 
 alter table public.processing_jobs
   add column if not exists archive_path text;
+alter table public.processing_jobs
+  add column if not exists local_archive_path text;
 alter table public.processing_jobs
   add column if not exists cancel_requested boolean not null default false;
 

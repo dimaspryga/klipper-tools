@@ -1,5 +1,6 @@
 import json
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -83,6 +84,128 @@ class SupabaseWorkerTests(unittest.TestCase):
         self.assertEqual(update_job.call_args.args[1]["status"], "completed")
         record_activity.assert_any_call("job-id", "owner-id", "Selesai. 1 klip siap diunduh.")
         self.assertFalse((self.output_root / "job-id").exists())
+
+    def test_oversized_archive_is_saved_locally_and_job_completes(self):
+        clip = {
+            "mp4": "clip-1.mp4",
+            "title": "Clip title",
+            "hook": "Clip hook",
+            "aspectRatio": "9:16",
+            "duration": 20,
+        }
+        response = supabase_worker.requests.Response()
+        response.status_code = 400
+        response._content = json.dumps({
+            "statusCode": "413",
+            "error": "Payload too large",
+            "code": "EntityTooLarge",
+        }).encode("utf-8")
+        upload_error = supabase_worker.requests.HTTPError("400 Client Error", response=response)
+        downloads_root = self.output_root / "Downloads" / "Klipper"
+
+        with (
+            patch.object(supabase_worker, "OUTPUT_ROOT", self.output_root),
+            patch.object(supabase_worker, "LOCAL_ARCHIVE_ROOT", downloads_root),
+            patch.object(supabase_worker.subprocess, "Popen", side_effect=self.fake_process([clip])),
+            patch.object(supabase_worker, "upload_file", side_effect=[None, upload_error]),
+            patch.object(supabase_worker, "update_job") as update_job,
+            patch.object(supabase_worker, "update_project") as update_project,
+            patch.object(supabase_worker, "api_request"),
+            patch.object(supabase_worker, "record_activity") as record_activity,
+            patch.object(supabase_worker, "read_job_control", return_value={"status": "rendering", "cancel_requested": False}),
+        ):
+            supabase_worker.process_job(self.job)
+
+        final_job_update = update_job.call_args.args[1]
+        self.assertEqual(final_job_update["status"], "completed")
+        self.assertIsNone(final_job_update["archive_path"])
+        self.assertEqual(final_job_update["local_archive_path"], str(downloads_root / "klipper-job-id.zip"))
+        self.assertTrue((downloads_root / "klipper-job-id.zip").is_file())
+        self.assertEqual(update_project.call_args.args[1]["status"], "completed")
+        record_activity.assert_any_call(
+            "job-id",
+            "owner-id",
+            f"ZIP melebihi batas ukuran Supabase; tersimpan di PC worker: {downloads_root / 'klipper-job-id.zip'}",
+            "warning",
+        )
+
+    def test_oversized_archive_is_saved_locally_and_job_completes(self):
+        clip = {
+            "mp4": "clip-1.mp4",
+            "title": "Clip title",
+            "hook": "Clip hook",
+            "aspectRatio": "9:16",
+            "duration": 20,
+        }
+        response = supabase_worker.requests.Response()
+        response.status_code = 400
+        response._content = json.dumps({
+            "statusCode": "413",
+            "error": "Payload too large",
+            "code": "EntityTooLarge",
+        }).encode("utf-8")
+        upload_error = supabase_worker.requests.HTTPError("400 Client Error", response=response)
+        downloads_root = self.output_root / "Downloads" / "Klipper"
+
+        with (
+            patch.object(supabase_worker, "OUTPUT_ROOT", self.output_root),
+            patch.object(supabase_worker, "LOCAL_ARCHIVE_ROOT", downloads_root),
+            patch.object(supabase_worker.subprocess, "Popen", side_effect=self.fake_process([clip])),
+            patch.object(supabase_worker, "upload_file", side_effect=[None, upload_error]),
+            patch.object(supabase_worker, "update_job") as update_job,
+            patch.object(supabase_worker, "update_project") as update_project,
+            patch.object(supabase_worker, "api_request"),
+            patch.object(supabase_worker, "record_activity") as record_activity,
+            patch.object(supabase_worker, "read_job_control", return_value={"status": "rendering", "cancel_requested": False}),
+        ):
+            supabase_worker.process_job(self.job)
+
+        final_job_update = update_job.call_args.args[1]
+        self.assertEqual(final_job_update["status"], "completed")
+        self.assertIsNone(final_job_update["archive_path"])
+        self.assertEqual(final_job_update["local_archive_path"], str(downloads_root / "klipper-job-id.zip"))
+        self.assertTrue((downloads_root / "klipper-job-id.zip").is_file())
+        self.assertEqual(update_project.call_args.args[1]["status"], "completed")
+        record_activity.assert_any_call(
+            "job-id",
+            "owner-id",
+            f"ZIP melebihi batas ukuran Supabase; tersimpan di PC worker: {downloads_root / 'klipper-job-id.zip'}",
+            "warning",
+        )
+
+    def test_local_archive_open_endpoint_opens_only_saved_job_archive(self):
+        job_id = "d3676280-5e29-44ac-b99f-06e01892f356"
+        downloads_root = self.output_root / "Downloads" / "Klipper"
+        downloads_root.mkdir(parents=True)
+        archive_path = downloads_root / f"klipper-{job_id}.zip"
+        archive_path.write_bytes(b"zip")
+        with patch.object(supabase_worker, "LOCAL_ARCHIVE_ROOT", downloads_root):
+            server = supabase_worker.ThreadingHTTPServer(
+                ("127.0.0.1", 0),
+                supabase_worker.LocalArchiveHandler,
+            )
+            server_thread = threading.Thread(target=server.serve_forever)
+            server_thread.start()
+            try:
+                port = server.server_address[1]
+                with patch.object(supabase_worker.subprocess, "Popen") as open_file:
+                    response = supabase_worker.requests.get(
+                        f"http://127.0.0.1:{port}/open/{job_id}",
+                        timeout=5,
+                    )
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(str(archive_path), response.text)
+                if supabase_worker.os.name == "nt":
+                    expected_command = ["explorer.exe", "/select,", str(archive_path)]
+                elif supabase_worker.sys.platform == "darwin":
+                    expected_command = ["open", "-R", str(archive_path)]
+                else:
+                    expected_command = ["xdg-open", str(archive_path.parent)]
+                open_file.assert_called_once_with(expected_command)
+            finally:
+                server.shutdown()
+                server.server_close()
+                server_thread.join()
 
     def test_empty_manifest_marks_job_failed_without_uploading(self):
         with (

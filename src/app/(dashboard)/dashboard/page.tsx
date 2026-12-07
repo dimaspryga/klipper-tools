@@ -56,10 +56,14 @@ export default function DashboardPage() {
     if (job.status === "completed") {
       handledJobs.current.add(jobId);
       void queryClient.invalidateQueries({ queryKey: ["generated-clips"] });
-      toast.success("Klip selesai. Mengunduh hasil...");
-      void downloadJobArchive(jobId).catch((error: unknown) => {
-        toast.error(error instanceof Error ? `Auto-download gagal: ${error.message}` : "Auto-download gagal");
-      });
+      if (job.local_archive_path) {
+        toast.success(`ZIP tersimpan di ${job.local_archive_path}`);
+      } else {
+        toast.success("Klip selesai. Mengunduh hasil...");
+        void downloadJobArchive(jobId).catch((error: unknown) => {
+          toast.error(error instanceof Error ? `Auto-download gagal: ${error.message}` : "Auto-download gagal");
+        });
+      }
     } else if (job.status === "failed") {
       handledJobs.current.add(jobId);
       toast.error(job.error ?? "Pemrosesan klip gagal");
@@ -198,7 +202,14 @@ export default function DashboardPage() {
                   <option value="1:1">1:1</option>
                   <option value="16:9">16:9</option>
                 </select>
-                {workspace.activeJobId && <button onClick={() => window.open(`/api/clips/jobs/${workspace.activeJobId}/download`, "_blank", "noopener,noreferrer")} className="h-10 rounded-lg bg-violet-500 px-3 text-xs font-semibold">Download Semua (.ZIP)</button>}
+                {workspace.activeJobId && <button onClick={() => {
+                  const jobId = workspace.activeJobId;
+                  if (!jobId) return;
+                  if (activeJob.data?.local_archive_path) openLocalArchive(jobId);
+                  else window.open(`/api/clips/jobs/${jobId}/download`, "_blank", "noopener,noreferrer");
+                }} className="h-10 rounded-lg bg-violet-500 px-3 text-xs font-semibold">
+                  {activeJob.data?.local_archive_path ? "Buka ZIP lokal" : "Download Semua (.ZIP)"}
+                </button>}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
                 {filteredClips.map((clip) => (
@@ -241,9 +252,11 @@ export default function DashboardPage() {
       </footer>
       {workspace.activeJobId && (
         <ProcessingLoader
+          jobId={workspace.activeJobId}
           progress={Number(activeJob.data?.progress ?? 0)}
           status={String(activeJob.data?.status ?? "queued")}
           step={String(activeJob.data?.step ?? "Menunggu worker lokal")}
+          localArchivePath={String(activeJob.data?.local_archive_path ?? "")}
           activity={(activeJob.data?.activity ?? []) as JobActivity[]}
           createdAt={String(activeJob.data?.created_at ?? "")}
           updatedAt={String(activeJob.data?.updated_at ?? "")}
@@ -282,10 +295,16 @@ async function downloadJobArchive(jobId: string) {
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
 }
 
+function openLocalArchive(jobId: string) {
+  window.open(`http://127.0.0.1:8765/open/${jobId}`, "_blank", "noopener,noreferrer");
+}
+
 function ProcessingLoader({
+  jobId,
   progress,
   status,
   step,
+  localArchivePath,
   activity,
   createdAt,
   updatedAt,
@@ -297,9 +316,11 @@ function ProcessingLoader({
   onClose,
   onRetry,
 }: {
+  jobId: string;
   progress: number;
   status: string;
   step: string;
+  localArchivePath: string;
   activity: JobActivity[];
   createdAt: string;
   updatedAt: string;
@@ -419,6 +440,26 @@ function ProcessingLoader({
           <div className="mt-3 rounded-lg border border-red-400/30 bg-red-400/5 p-3 text-xs text-red-200">
             Gagal memuat status/log: {queryError}
             <button onClick={onRetry} className="ml-2 underline">Coba lagi</button>
+          </div>
+        )}
+        {localArchivePath && status === "completed" && (
+          <div className="mt-4 rounded-lg border border-emerald-400/30 bg-emerald-400/5 p-3 text-xs text-emerald-100">
+            <p>ZIP disimpan di PC worker:</p>
+            <code className="mt-1 block break-all text-[11px] text-emerald-200">{localArchivePath}</code>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button onClick={() => openLocalArchive(jobId)} className="h-8 rounded-md bg-emerald-400/15 px-3 font-semibold hover:bg-emerald-400/25">
+                Buka di File Explorer
+              </button>
+              <button
+                onClick={() => navigator.clipboard.writeText(localArchivePath).then(
+                  () => toast.success("Lokasi file disalin"),
+                  () => toast.error("Tidak dapat menyalin lokasi file"),
+                )}
+                className="h-8 rounded-md border border-white/10 px-3 hover:bg-white/5"
+              >
+                Salin lokasi
+              </button>
+            </div>
           </div>
         )}
 

@@ -1,13 +1,16 @@
 import json
 import logging
 import os
+import re
 import shutil
 import signal
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import quote, urlparse
 
@@ -25,6 +28,8 @@ STORAGE_BUCKET = "clips-output"
 POLL_SECONDS = max(1, int(os.environ.get("JOB_POLL_SECONDS", "3")))
 WORKSPACE_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_ROOT = WORKSPACE_ROOT / ".klipper-output"
+LOCAL_ARCHIVE_ROOT = Path.home() / "Downloads" / "Klipper"
+LOCAL_ARCHIVE_PORT = 8765
 running = True
 
 
@@ -64,6 +69,81 @@ def api_request(method, path, **kwargs):
             ) from error
         raise
     return response
+
+
+def is_storage_size_limit_error(error):
+    response = error.response
+    if response is None:
+        return False
+    if response.status_code == 413:
+        return True
+    try:
+        payload = response.json()
+    except ValueError:
+        return False
+    if not isinstance(payload, dict):
+        return False
+    return (
+        str(payload.get("statusCode")) == "413"
+        or payload.get("code") == "EntityTooLarge"
+    )
+
+
+def save_local_archive(source_path, job_id):
+    LOCAL_ARCHIVE_ROOT.mkdir(parents=True, exist_ok=True)
+    destination = LOCAL_ARCHIVE_ROOT / f"klipper-{job_id}.zip"
+    shutil.copy2(source_path, destination)
+    return destination
+
+
+class LocalArchiveHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        match = re.fullmatch(
+            r"/open/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})",
+            urlparse(self.path).path,
+            flags=re.IGNORECASE,
+        )
+        if not match:
+            self.send_error(404)
+            return
+
+        archive_path = LOCAL_ARCHIVE_ROOT / f"klipper-{match.group(1)}.zip"
+        if not archive_path.is_file():
+            self.send_error(404, "Arsip lokal tidak ditemukan.")
+            return
+
+        try:
+            if os.name == "nt":
+                subprocess.Popen(["explorer.exe", "/select,", str(archive_path)])
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", "-R", str(archive_path)])
+            else:
+                subprocess.Popen(["xdg-open", str(archive_path.parent)])
+        except OSError:
+            logger.exception("Gagal membuka lokasi arsip lokal %s", archive_path)
+            self.send_error(500, "Gagal membuka folder arsip.")
+            return
+
+        body = f"Folder arsip dibuka: {archive_path}".encode("utf-8")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, _format, *_args):
+        return
+
+
+def start_local_archive_server():
+    try:
+        server = ThreadingHTTPServer(("127.0.0.1", LOCAL_ARCHIVE_PORT), LocalArchiveHandler)
+    except OSError:
+        logger.exception("Tombol buka arsip lokal tidak tersedia.")
+        return None
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    logger.info("Akses folder hasil lokal tersedia di http://localhost:%s", LOCAL_ARCHIVE_PORT)
+    return server
 
 
 def claim_job():
@@ -204,6 +284,7 @@ def process_job(job):
     cancel_file = output_dir / "cancel_requested"
     uploaded_paths = []
     clips_inserted = False
+    local_archive_path = None
 
     command = [
         sys.executable,
@@ -322,8 +403,21 @@ def process_job(job):
 
         ensure_job_not_cancelled(job_id)
         record_activity(job_id, owner_id, "Mengunggah arsip ZIP.")
-        upload_file(archive_path, archive_storage_path, "application/zip")
-        uploaded_paths.append(archive_storage_path)
+        try:
+            upload_file(archive_path, archive_storage_path, "application/zip")
+            uploaded_paths.append(archive_storage_path)
+        except requests.HTTPError as error:
+            if not is_storage_size_limit_error(error):
+                raise
+            local_archive_path = save_local_archive(archive_path, job_id)
+            update_job(job_id, {"local_archive_path": str(local_archive_path)})
+            record_activity(
+                job_id,
+                owner_id,
+                f"ZIP melebihi batas ukuran Supabase; tersimpan di PC worker: {local_archive_path}",
+                "warning",
+            )
+            logger.warning("Arsip job %s disimpan lokal di %s karena melewati batas Supabase.", job_id, local_archive_path)
         ensure_job_not_cancelled(job_id)
         api_request(
             "POST",
@@ -345,9 +439,16 @@ def process_job(job):
             "progress": 100,
             "step": "Selesai",
             "error": None,
-            "archive_path": archive_storage_path,
+            "archive_path": archive_storage_path if local_archive_path is None else None,
+            "local_archive_path": str(local_archive_path) if local_archive_path else None,
         })
-        record_activity(job_id, owner_id, f"Selesai. {len(clips)} klip siap diunduh.")
+        record_activity(
+            job_id,
+            owner_id,
+            f"Selesai. {len(clips)} klip siap diunduh."
+            if local_archive_path is None
+            else f"Selesai. ZIP disimpan di PC worker: {local_archive_path}",
+        )
         logger.info("Job %s selesai dengan %s klip", job_id, len(clips))
     except Exception as error:
         cancelled = isinstance(error, JobCancelled)
@@ -378,6 +479,11 @@ def process_job(job):
                 )
             except requests.RequestException:
                 logger.exception("Gagal membersihkan data klip job %s", job_id)
+        if local_archive_path:
+            try:
+                local_archive_path.unlink(missing_ok=True)
+            except OSError:
+                logger.exception("Gagal membersihkan arsip lokal job %s", job_id)
         try:
             remove_storage_files(uploaded_paths)
         except requests.RequestException:
@@ -389,6 +495,7 @@ def process_job(job):
                 "status": final_status,
                 "step": "Dibatalkan" if cancelled else "Gagal",
                 "error": None if cancelled else str(error)[-4000:],
+                "local_archive_path": None,
             }, allow_cancel=cancelled)
             record_activity(
                 job_id,
@@ -418,18 +525,24 @@ def main():
 
     signal.signal(signal.SIGTERM, stop_worker)
     signal.signal(signal.SIGINT, stop_worker)
+    local_archive_server = start_local_archive_server()
     logger.info("Worker aktif; polling antrean Supabase")
 
-    while running:
-        try:
-            job = claim_job()
-            if job:
-                process_job(job)
-            else:
+    try:
+        while running:
+            try:
+                job = claim_job()
+                if job:
+                    process_job(job)
+                else:
+                    time.sleep(POLL_SECONDS)
+            except requests.RequestException:
+                logger.exception("Gagal mengakses Supabase; mencoba kembali dalam %s detik", POLL_SECONDS)
                 time.sleep(POLL_SECONDS)
-        except requests.RequestException:
-            logger.exception("Gagal mengakses Supabase; mencoba kembali dalam %s detik", POLL_SECONDS)
-            time.sleep(POLL_SECONDS)
+    finally:
+        if local_archive_server:
+            local_archive_server.shutdown()
+            local_archive_server.server_close()
 
 
 if __name__ == "__main__":
