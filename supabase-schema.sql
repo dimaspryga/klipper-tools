@@ -215,3 +215,5 @@ with check (bucket_id = 'clips-output' and auth.uid()::text = (storage.foldernam
 drop policy if exists "owners delete clips output" on storage.objects;
 create policy "owners delete clips output" on storage.objects for delete
 using (bucket_id = 'clips-output' and auth.uid()::text = (storage.foldername(name))[1]);
+
+notify pgrst, 'reload schema';

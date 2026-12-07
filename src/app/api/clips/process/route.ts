@@ -63,7 +63,7 @@ export async function POST(request: NextRequest) {
     if (cleanupError) console.error("Gagal membersihkan project tanpa activity:", cleanupError);
     const message =
       activityError.code === "PGRST205" || activityError.code === "42P01"
-        ? "Tabel log activity belum tersedia di Supabase. Jalankan ulang supabase-schema.sql dari versi terbaru."
+        ? "Supabase API tidak menemukan tabel log activity. Pastikan skema dijalankan pada project yang sama dengan aplikasi, lalu muat ulang schema cache."
         : activityError.code === "42501"
           ? "Supabase menolak akses ke log activity. Jalankan ulang supabase-schema.sql untuk memperbarui izin dan kebijakan RLS."
           : "Gagal menyiapkan log activity job. Periksa detail error Supabase di log deployment.";
