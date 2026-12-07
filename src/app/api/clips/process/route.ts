@@ -61,7 +61,13 @@ export async function POST(request: NextRequest) {
     console.error("Gagal mencatat activity awal job:", activityError);
     const { error: cleanupError } = await supabase.from("video_projects").delete().eq("id", project.id);
     if (cleanupError) console.error("Gagal membersihkan project tanpa activity:", cleanupError);
-    return NextResponse.json({ error: "Gagal menyiapkan log activity job" }, { status: 500 });
+    const message =
+      activityError.code === "PGRST205" || activityError.code === "42P01"
+        ? "Tabel log activity belum tersedia di Supabase. Jalankan ulang supabase-schema.sql dari versi terbaru."
+        : activityError.code === "42501"
+          ? "Supabase menolak akses ke log activity. Jalankan ulang supabase-schema.sql untuk memperbarui izin dan kebijakan RLS."
+          : "Gagal menyiapkan log activity job. Periksa detail error Supabase di log deployment.";
+    return NextResponse.json({ error: message }, { status: 500 });
   }
 
   return NextResponse.json({ jobId: job.id, status: "queued" }, { status: 202 });
