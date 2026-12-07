@@ -28,7 +28,15 @@ STORAGE_BUCKET = "clips-output"
 POLL_SECONDS = max(1, int(os.environ.get("JOB_POLL_SECONDS", "3")))
 WORKSPACE_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_ROOT = WORKSPACE_ROOT / ".klipper-output"
-LOCAL_ARCHIVE_ROOT = Path.home() / "Downloads" / "Klipper"
+DEFAULT_LOCAL_ARCHIVE_ROOT = (
+    Path("D:/Downloads/Klipper")
+    if os.name == "nt"
+    else Path.home() / "Downloads" / "Klipper"
+)
+LOCAL_ARCHIVE_ROOT = Path(
+    os.environ.get("LOCAL_ARCHIVE_DIR", str(DEFAULT_LOCAL_ARCHIVE_ROOT))
+).expanduser()
+LEGACY_LOCAL_ARCHIVE_ROOT = Path.home() / "Downloads" / "Klipper"
 LOCAL_ARCHIVE_PORT = 8765
 running = True
 
@@ -108,6 +116,8 @@ class LocalArchiveHandler(BaseHTTPRequestHandler):
             return
 
         archive_path = LOCAL_ARCHIVE_ROOT / f"klipper-{match.group(1)}.zip"
+        if not archive_path.is_file() and LEGACY_LOCAL_ARCHIVE_ROOT != LOCAL_ARCHIVE_ROOT:
+            archive_path = LEGACY_LOCAL_ARCHIVE_ROOT / f"klipper-{match.group(1)}.zip"
         if not archive_path.is_file():
             self.send_error(404, "Arsip lokal tidak ditemukan.")
             return

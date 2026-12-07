@@ -223,6 +223,37 @@ class SupabaseWorkerTests(unittest.TestCase):
                 server.server_close()
                 server_thread.join()
 
+    def test_local_archive_open_endpoint_finds_legacy_downloads_archive(self):
+        job_id = "d3676280-5e29-44ac-b99f-06e01892f356"
+        new_root = self.output_root / "D" / "Downloads" / "Klipper"
+        legacy_root = self.output_root / "C" / "Users" / "Downloads" / "Klipper"
+        legacy_root.mkdir(parents=True)
+        archive_path = legacy_root / f"klipper-{job_id}.zip"
+        archive_path.write_bytes(b"zip")
+        with (
+            patch.object(supabase_worker, "LOCAL_ARCHIVE_ROOT", new_root),
+            patch.object(supabase_worker, "LEGACY_LOCAL_ARCHIVE_ROOT", legacy_root),
+        ):
+            server = supabase_worker.ThreadingHTTPServer(
+                ("127.0.0.1", 0),
+                supabase_worker.LocalArchiveHandler,
+            )
+            server_thread = threading.Thread(target=server.serve_forever)
+            server_thread.start()
+            try:
+                port = server.server_address[1]
+                with patch.object(supabase_worker.subprocess, "Popen"):
+                    response = supabase_worker.requests.get(
+                        f"http://127.0.0.1:{port}/open/{job_id}",
+                        timeout=5,
+                    )
+                self.assertEqual(response.status_code, 200)
+                self.assertIn(str(archive_path), response.text)
+            finally:
+                server.shutdown()
+                server.server_close()
+                server_thread.join()
+
     def test_empty_manifest_marks_job_failed_without_uploading(self):
         with (
             patch.object(supabase_worker, "OUTPUT_ROOT", self.output_root),
