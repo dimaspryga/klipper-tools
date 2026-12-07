@@ -8,7 +8,7 @@ The current source input is a YouTube URL. The worker uses the open-source `yt-d
 
 ## 1. Configure Supabase
 
-1. Run the single `supabase-schema.sql` file in the Supabase SQL Editor. It creates the tables and bucket, adds the archive path, and defines the service-role-only atomic queue claim function. It is safe to run again.
+1. Run the single `supabase-schema.sql` file in the Supabase SQL Editor. It creates the tables and bucket, adds the archive path, cancellation flag, activity log table, and service-role-only atomic queue claim function. It is safe to run again; rerun it after pulling updates so the activity and stop features are installed.
 2. In **Project Settings > API**, copy the Project URL and Publishable key. Create the first user in **Authentication > Users**.
 
 ## 2. Configure the deployed web app
@@ -40,7 +40,7 @@ Use the Project URL, not the Supabase dashboard URL. Do not put a secret/service
    py -3.12 scripts/supabase_worker.py
    ```
 
-5. Keep that terminal open. The log should show `Worker aktif; polling antrean Supabase`. The Vercel website puts jobs in Supabase; the local worker claims them, downloads the source with `yt-dlp`, analyzes it with FFmpeg, renders MP4 clips, and uploads them to the private `clips-output` bucket.
+5. Keep that terminal open. The log should show `Worker aktif; polling antrean Supabase`. The Vercel website puts jobs in Supabase; the local worker claims them, downloads the source with `yt-dlp`, analyzes it with FFmpeg, renders MP4 clips, and uploads them to the private `clips-output` bucket. Job activity and worker heartbeats appear in the web progress panel. Queued jobs can be cancelled immediately; active jobs receive a stop request that the online worker handles cooperatively.
 
 The service-role key stays only on the worker computer. Never commit or share it, and never add a `NEXT_PUBLIC_` prefix. Jobs remain queued while the worker is off. No public port is needed; the worker connects to Supabase over outbound HTTPS.
 

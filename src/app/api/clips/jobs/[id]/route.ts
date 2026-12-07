@@ -17,7 +17,7 @@ export async function GET(
 
   const { data: job, error } = await supabase
     .from("processing_jobs")
-    .select("id,status,progress,step,error,updated_at")
+    .select("id,status,progress,step,error,cancel_requested,created_at,updated_at")
     .eq("id", id)
     .maybeSingle();
   if (error) {
@@ -25,5 +25,17 @@ export async function GET(
     return NextResponse.json({ error: "Gagal membaca status job" }, { status: 500 });
   }
   if (!job) return NextResponse.json({ error: "Job tidak ditemukan" }, { status: 404 });
-  return NextResponse.json(job);
+
+  const { data: events, error: eventsError } = await supabase
+    .from("processing_job_events")
+    .select("id,level,message,created_at")
+    .eq("job_id", id)
+    .order("created_at", { ascending: false })
+    .limit(100);
+  if (eventsError) {
+    console.error("Gagal membaca activity job Supabase:", eventsError);
+    return NextResponse.json({ error: "Gagal membaca log activity job" }, { status: 500 });
+  }
+
+  return NextResponse.json({ ...job, activity: (events ?? []).reverse() });
 }

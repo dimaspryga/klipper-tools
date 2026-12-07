@@ -28,6 +28,10 @@ OUTPUT_ROOT = WORKSPACE_ROOT / ".klipper-output"
 running = True
 
 
+class JobCancelled(Exception):
+    pass
+
+
 def service_headers(content_type="application/json"):
     if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
         raise RuntimeError("SUPABASE_URL dan SUPABASE_SERVICE_ROLE_KEY harus diatur pada komputer worker.")
@@ -58,9 +62,64 @@ def claim_job():
     return response.json()
 
 
-def update_job(job_id, values):
+def update_job(job_id, values, allow_cancel=False):
     values["updated_at"] = datetime.now(timezone.utc).isoformat()
-    api_request("PATCH", f"/rest/v1/processing_jobs?id=eq.{job_id}", json=values)
+    path = f"/rest/v1/processing_jobs?id=eq.{job_id}"
+    if not allow_cancel:
+        path += "&cancel_requested=eq.false"
+    response = api_request(
+        "PATCH",
+        path,
+        json=values,
+        headers={"Prefer": "return=representation"},
+    )
+    if not allow_cancel and not response.json():
+        raise JobCancelled("Job dibatalkan sebelum status berikutnya disimpan.")
+
+
+def record_activity(job_id, owner_id, message, level="info"):
+    api_request(
+        "POST",
+        "/rest/v1/processing_job_events",
+        json={
+            "job_id": job_id,
+            "owner_id": owner_id,
+            "level": level,
+            "message": message,
+        },
+        headers={"Prefer": "return=minimal"},
+    )
+
+
+def read_job_control(job_id):
+    response = api_request(
+        "GET",
+        f"/rest/v1/processing_jobs?id=eq.{job_id}&select=status,cancel_requested",
+    )
+    rows = response.json()
+    if not rows:
+        raise RuntimeError(f"Job {job_id} tidak ditemukan saat worker memeriksa status.")
+    return rows[0]
+
+
+def ensure_job_not_cancelled(job_id):
+    control = read_job_control(job_id)
+    if control.get("cancel_requested") or control.get("status") in {"cancelling", "cancelled"}:
+        raise JobCancelled("Permintaan stop diterima.")
+
+
+def stop_process(process, cancel_file):
+    cancel_file.parent.mkdir(parents=True, exist_ok=True)
+    cancel_file.touch()
+    try:
+        process.wait(timeout=45)
+    except subprocess.TimeoutExpired:
+        process.terminate()
+        try:
+            process.wait(timeout=10)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
 
 
 def update_project(project_id, values):
@@ -119,6 +178,7 @@ def process_job(job):
     output_dir = OUTPUT_ROOT / job_id
     status_path = output_dir / "status.json"
     log_path = output_dir / "worker.log"
+    cancel_file = output_dir / "cancel_requested"
     uploaded_paths = []
     clips_inserted = False
 
@@ -134,7 +194,10 @@ def process_job(job):
     ]
 
     try:
+        if output_dir.exists():
+            shutil.rmtree(output_dir)
         output_dir.mkdir(parents=True, exist_ok=True)
+        record_activity(job_id, owner_id, "Worker lokal mengambil job dan memulai proses.")
         with log_path.open("w", encoding="utf-8") as worker_log:
             process = subprocess.Popen(
                 command,
@@ -143,7 +206,15 @@ def process_job(job):
                 stderr=subprocess.STDOUT,
             )
             previous_status = None
+            last_heartbeat = time.monotonic()
+            last_activity = last_heartbeat
             while process.poll() is None:
+                control = read_job_control(job_id)
+                if control.get("cancel_requested") or control.get("status") in {"cancelling", "cancelled"}:
+                    record_activity(job_id, owner_id, "Worker menerima permintaan stop dan menghentikan proses.", "warning")
+                    stop_process(process, cancel_file)
+                    raise JobCancelled("Job dibatalkan oleh pengguna.")
+
                 status = read_local_status(status_path)
                 if status:
                     current = (status.get("status"), status.get("progress"), status.get("step"))
@@ -153,11 +224,29 @@ def process_job(job):
                             "progress": int(status.get("progress", 0)),
                             "step": status.get("step", "Memproses video"),
                         })
+                        record_activity(
+                            job_id,
+                            owner_id,
+                            f"{status.get('step', 'Memproses video')} ({int(status.get('progress', 0))}%).",
+                        )
                         previous_status = current
+                        last_activity = time.monotonic()
+
+                now = time.monotonic()
+                if now - last_heartbeat >= 15:
+                    update_job(job_id, {})
+                    last_heartbeat = now
+                if now - last_activity >= 30:
+                    current_step = status.get("step", "Worker aktif") if status else "Worker aktif"
+                    record_activity(job_id, owner_id, f"Masih berjalan: {current_step}.")
+                    last_activity = now
                 time.sleep(2)
 
         return_code = process.wait()
         local_status = read_local_status(status_path) or {}
+        ensure_job_not_cancelled(job_id)
+        if local_status.get("status") == "cancelled":
+            raise JobCancelled("Job dibatalkan oleh pengguna.")
         if return_code != 0 or local_status.get("status") == "failed":
             raise RuntimeError(tail_log(log_path))
 
@@ -168,11 +257,13 @@ def process_job(job):
         if not isinstance(clips, list) or not clips:
             raise RuntimeError("Worker tidak menghasilkan klip.")
 
+        ensure_job_not_cancelled(job_id)
         update_job(job_id, {
             "status": "rendering",
             "progress": 96,
             "step": "Mengunggah hasil ke Supabase Storage",
         })
+        record_activity(job_id, owner_id, "Render selesai. Mulai mengunggah file hasil.")
 
         clip_rows = []
         archive_path = output_dir / f"klipper-{job_id}.zip"
@@ -180,9 +271,11 @@ def process_job(job):
         with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
             archive.write(manifest_path, "manifest.json")
             for index, clip in enumerate(clips, start=1):
+                ensure_job_not_cancelled(job_id)
                 video_name = str(clip["mp4"])
                 video_path = output_dir / video_name
                 video_storage_path = f"{owner_id}/{job_id}/{video_name}"
+                record_activity(job_id, owner_id, f"Mengunggah klip {index}/{len(clips)} ke Supabase Storage.")
                 upload_file(video_path, video_storage_path, "video/mp4")
                 uploaded_paths.append(video_storage_path)
                 archive.write(video_path, video_name)
@@ -198,8 +291,11 @@ def process_job(job):
                     "storage_path": video_storage_path,
                 })
 
+        ensure_job_not_cancelled(job_id)
+        record_activity(job_id, owner_id, "Mengunggah arsip ZIP.")
         upload_file(archive_path, archive_storage_path, "application/zip")
         uploaded_paths.append(archive_storage_path)
+        ensure_job_not_cancelled(job_id)
         api_request(
             "POST",
             "/rest/v1/generated_clips",
@@ -208,6 +304,7 @@ def process_job(job):
         )
         clips_inserted = True
 
+        ensure_job_not_cancelled(job_id)
         update_project(project_id, {
             "title": manifest.get("title"),
             "channel": manifest.get("channel"),
@@ -221,16 +318,29 @@ def process_job(job):
             "error": None,
             "archive_path": archive_storage_path,
         })
+        record_activity(job_id, owner_id, f"Selesai. {len(clips)} klip siap diunduh.")
         logger.info("Job %s selesai dengan %s klip", job_id, len(clips))
     except Exception as error:
-        logger.exception("Job %s gagal", job_id)
-        if "process" in locals() and process.poll() is None:
-            process.terminate()
+        cancelled = isinstance(error, JobCancelled)
+        if not cancelled:
             try:
-                process.wait(timeout=10)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait()
+                cancelled = bool(read_job_control(job_id).get("cancel_requested"))
+            except requests.RequestException:
+                logger.exception("Gagal memeriksa status pembatalan job %s", job_id)
+
+        if cancelled:
+            logger.info("Job %s dibatalkan", job_id)
+            if "process" in locals() and process.poll() is None:
+                stop_process(process, cancel_file)
+        else:
+            logger.exception("Job %s gagal", job_id)
+            if "process" in locals() and process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
         if clips_inserted:
             try:
                 api_request(
@@ -244,15 +354,23 @@ def process_job(job):
         except requests.RequestException:
             logger.exception("Gagal membersihkan file Storage job %s", job_id)
         try:
-            update_project(project_id, {"status": "failed"})
+            final_status = "cancelled" if cancelled else "failed"
+            update_project(project_id, {"status": final_status})
             update_job(job_id, {
-                "status": "failed",
-                "progress": 100,
-                "step": "Gagal",
-                "error": str(error)[-4000:],
-            })
-        except requests.RequestException:
-            logger.exception("Gagal menyimpan status gagal untuk job %s", job_id)
+                "status": final_status,
+                "step": "Dibatalkan" if cancelled else "Gagal",
+                "error": None if cancelled else str(error)[-4000:],
+            }, allow_cancel=cancelled)
+            record_activity(
+                job_id,
+                owner_id,
+                "Job dibatalkan dan file sementara dibersihkan."
+                if cancelled
+                else f"Job gagal: {str(error)[-500:]}",
+                "warning" if cancelled else "error",
+            )
+        except Exception:
+            logger.exception("Gagal menyimpan status akhir untuk job %s", job_id)
     finally:
         shutil.rmtree(output_dir, ignore_errors=True)
 

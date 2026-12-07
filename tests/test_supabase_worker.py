@@ -60,6 +60,8 @@ class SupabaseWorkerTests(unittest.TestCase):
             patch.object(supabase_worker, "update_job") as update_job,
             patch.object(supabase_worker, "update_project") as update_project,
             patch.object(supabase_worker, "api_request") as api_request,
+            patch.object(supabase_worker, "record_activity") as record_activity,
+            patch.object(supabase_worker, "read_job_control", return_value={"status": "rendering", "cancel_requested": False}),
         ):
             supabase_worker.process_job(self.job)
 
@@ -69,6 +71,7 @@ class SupabaseWorkerTests(unittest.TestCase):
         self.assertEqual(api_request.call_args.kwargs["json"][0]["language_mode"], "none")
         self.assertEqual(update_project.call_args.args[1]["status"], "completed")
         self.assertEqual(update_job.call_args.args[1]["status"], "completed")
+        record_activity.assert_any_call("job-id", "owner-id", "Selesai. 1 klip siap diunduh.")
         self.assertFalse((self.output_root / "job-id").exists())
 
     def test_empty_manifest_marks_job_failed_without_uploading(self):
@@ -79,6 +82,8 @@ class SupabaseWorkerTests(unittest.TestCase):
             patch.object(supabase_worker, "update_job") as update_job,
             patch.object(supabase_worker, "update_project") as update_project,
             patch.object(supabase_worker, "api_request"),
+            patch.object(supabase_worker, "record_activity"),
+            patch.object(supabase_worker, "read_job_control", return_value={"status": "rendering", "cancel_requested": False}),
             self.assertLogs("klipper-worker", level="ERROR"),
         ):
             supabase_worker.process_job(self.job)
@@ -86,6 +91,27 @@ class SupabaseWorkerTests(unittest.TestCase):
         upload_file.assert_not_called()
         self.assertEqual(update_project.call_args.args[1]["status"], "failed")
         self.assertEqual(update_job.call_args.args[1]["status"], "failed")
+
+    def test_cancel_request_stops_child_and_marks_job_cancelled(self):
+        process = Mock()
+        process.poll.side_effect = [None, 0]
+        with (
+            patch.object(supabase_worker, "OUTPUT_ROOT", self.output_root),
+            patch.object(supabase_worker.subprocess, "Popen", return_value=process),
+            patch.object(supabase_worker, "upload_file") as upload_file,
+            patch.object(supabase_worker, "update_job") as update_job,
+            patch.object(supabase_worker, "update_project") as update_project,
+            patch.object(supabase_worker, "api_request"),
+            patch.object(supabase_worker, "record_activity"),
+            patch.object(supabase_worker, "read_job_control", return_value={"status": "cancelling", "cancel_requested": True}),
+        ):
+            supabase_worker.process_job(self.job)
+
+        process.wait.assert_called_once_with(timeout=45)
+        upload_file.assert_not_called()
+        self.assertEqual(update_project.call_args.args[1]["status"], "cancelled")
+        self.assertEqual(update_job.call_args.args[1]["status"], "cancelled")
+        self.assertTrue(update_job.call_args.kwargs["allow_cancel"])
 
 
 if __name__ == "__main__":

@@ -51,5 +51,18 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Gagal memasukkan job ke antrean" }, { status: 500 });
   }
 
+  const { error: activityError } = await supabase.from("processing_job_events").insert({
+    job_id: job.id,
+    owner_id: user.id,
+    level: "info",
+    message: "Job masuk antrean. Menunggu worker lokal mengambil video.",
+  });
+  if (activityError) {
+    console.error("Gagal mencatat activity awal job:", activityError);
+    const { error: cleanupError } = await supabase.from("video_projects").delete().eq("id", project.id);
+    if (cleanupError) console.error("Gagal membersihkan project tanpa activity:", cleanupError);
+    return NextResponse.json({ error: "Gagal menyiapkan log activity job" }, { status: 500 });
+  }
+
   return NextResponse.json({ jobId: job.id, status: "queued" }, { status: 202 });
 }

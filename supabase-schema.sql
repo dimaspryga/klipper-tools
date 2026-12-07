@@ -66,12 +66,27 @@ create table if not exists public.processing_jobs (
   step text,
   error text,
   archive_path text,
+  cancel_requested boolean not null default false,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
 
 alter table public.processing_jobs
   add column if not exists archive_path text;
+alter table public.processing_jobs
+  add column if not exists cancel_requested boolean not null default false;
+
+create table if not exists public.processing_job_events (
+  id uuid primary key default gen_random_uuid(),
+  job_id uuid not null references public.processing_jobs(id) on delete cascade,
+  owner_id uuid not null references public.user_profiles(id) on delete cascade,
+  level text not null default 'info' check (level in ('info', 'warning', 'error')),
+  message text not null,
+  created_at timestamptz not null default now()
+);
+
+create index if not exists processing_job_events_job_created_idx
+  on public.processing_job_events (job_id, created_at desc);
 
 create or replace function public.claim_next_processing_job()
 returns jsonb
@@ -155,6 +170,7 @@ alter table public.effect_presets enable row level security;
 alter table public.video_projects enable row level security;
 alter table public.generated_clips enable row level security;
 alter table public.processing_jobs enable row level security;
+alter table public.processing_job_events enable row level security;
 
 drop policy if exists "owners manage profiles" on public.user_profiles;
 create policy "owners manage profiles" on public.user_profiles for all using (auth.uid() = id) with check (auth.uid() = id);
@@ -168,6 +184,22 @@ drop policy if exists "owners manage clips" on public.generated_clips;
 create policy "owners manage clips" on public.generated_clips for all using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
 drop policy if exists "owners manage jobs" on public.processing_jobs;
 create policy "owners manage jobs" on public.processing_jobs for all using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
+drop policy if exists "owners read job activity" on public.processing_job_events;
+create policy "owners read job activity" on public.processing_job_events for select using (auth.uid() = owner_id);
+drop policy if exists "owners add job activity" on public.processing_job_events;
+create policy "owners add job activity" on public.processing_job_events for insert
+with check (
+  auth.uid() = owner_id
+  and exists (
+    select 1
+    from public.processing_jobs
+    where processing_jobs.id = processing_job_events.job_id
+      and processing_jobs.owner_id = auth.uid()
+  )
+);
+
+grant select, insert on public.processing_job_events to authenticated;
+grant insert on public.processing_job_events to service_role;
 
 insert into storage.buckets (id, name, public) values ('clips-output', 'clips-output', false)
 on conflict (id) do nothing;

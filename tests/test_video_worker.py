@@ -1,9 +1,16 @@
+import sys
+import tempfile
+import threading
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from scripts.video_worker import (
+    ProcessingCancelled,
     active_intervals,
     choose_clip_windows,
     parse_silence_intervals,
+    run_command,
 )
 
 
@@ -57,6 +64,21 @@ class VideoWorkerTests(unittest.TestCase):
         self.assertEqual(len(clips), 1)
         self.assertLessEqual(clips[0]["start"], 45)
         self.assertGreaterEqual(clips[0]["end"], 60)
+
+    def test_cancel_file_terminates_running_media_command(self):
+        with tempfile.TemporaryDirectory() as folder:
+            cancel_file = Path(folder) / "cancel_requested"
+            timer = threading.Timer(0.1, cancel_file.touch)
+            timer.start()
+            try:
+                with patch("scripts.video_worker.CANCEL_FILE", cancel_file):
+                    with self.assertRaises(ProcessingCancelled):
+                        run_command(
+                            [sys.executable, "-c", "import time; time.sleep(20)"],
+                            timeout=30,
+                        )
+            finally:
+                timer.cancel()
 
 
 if __name__ == "__main__":

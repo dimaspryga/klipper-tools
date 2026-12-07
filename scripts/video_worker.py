@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -15,6 +16,11 @@ WORKSPACE_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_ROOT = WORKSPACE_ROOT / ".klipper-output"
 SILENCE_EVENT = re.compile(r"silence_(start|end):\s*(-?\d+(?:\.\d+)?)")
 SCENE_TIME = re.compile(r"pts_time:([0-9]+(?:\.[0-9]+)?)")
+CANCEL_FILE = None
+
+
+class ProcessingCancelled(Exception):
+    pass
 
 
 def find_executable(environment_name, executable_name):
@@ -27,19 +33,54 @@ def find_executable(environment_name, executable_name):
 
 
 def run_command(command, timeout):
-    result = subprocess.run(
+    process = subprocess.Popen(
         command,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
         text=True,
         encoding="utf-8",
         errors="replace",
-        timeout=timeout,
-        check=False,
+        bufsize=1,
     )
-    if result.returncode:
-        raise RuntimeError(result.stdout[-4000:] or f"Perintah gagal: {command[0]}")
-    return result.stdout
+    deadline = time.monotonic() + timeout
+    output = ""
+    try:
+        while True:
+            if CANCEL_FILE and CANCEL_FILE.exists():
+                process.terminate()
+                try:
+                    output, _ = process.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    output, _ = process.communicate()
+                raise ProcessingCancelled("Permintaan stop diterima saat menjalankan proses media.")
+
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                process.terminate()
+                try:
+                    output, _ = process.communicate(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    output, _ = process.communicate()
+                raise subprocess.TimeoutExpired(command, timeout, output=output)
+
+            try:
+                output, _ = process.communicate(timeout=min(1, remaining))
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    except Exception:
+        if process.poll() is None:
+            process.kill()
+            process.wait()
+        raise
+
+    if CANCEL_FILE and CANCEL_FILE.exists():
+        raise ProcessingCancelled("Permintaan stop diterima saat proses media selesai.")
+    if process.returncode:
+        raise RuntimeError(output[-4000:] or f"Perintah gagal: {command[0]}")
+    return output
 
 
 def write_status(job_id, owner_id, project_id, status, progress, step, error=None):
@@ -58,6 +99,11 @@ def write_status(job_id, owner_id, project_id, status, progress, step, error=Non
         values["error"] = error
     with (output_dir / "status.json").open("w", encoding="utf-8") as file_handle:
         json.dump(values, file_handle, ensure_ascii=False)
+
+
+def check_cancelled():
+    if CANCEL_FILE and CANCEL_FILE.exists():
+        raise ProcessingCancelled("Job dibatalkan oleh pengguna.")
 
 
 def ffprobe_path(ffmpeg_path):
@@ -281,6 +327,8 @@ def render_clip(ffmpeg, source, output, start, end, settings, dimensions):
 
 
 def main():
+    global CANCEL_FILE
+
     parser = argparse.ArgumentParser(description="Pemotong klip lokal berbasis analisis sinyal FFmpeg.")
     parser.add_argument("--job-id", required=True)
     parser.add_argument("--project-id", required=True)
@@ -314,10 +362,12 @@ def main():
     ffprobe = ffprobe_path(ffmpeg)
     output_dir = OUTPUT_ROOT / args.job_id
     output_dir.mkdir(parents=True, exist_ok=True)
+    CANCEL_FILE = output_dir / "cancel_requested"
     workdir = Path(tempfile.mkdtemp(prefix="klipper-"))
     try:
         write_status(args.job_id, args.owner_id, args.project_id, "downloading", 8, "Mengunduh video")
         source, metadata = download_source(args.url, workdir)
+        check_cancelled()
         duration, has_audio = probe_media(source, ffprobe)
 
         write_status(
@@ -329,6 +379,7 @@ def main():
             "Menganalisis aktivitas audio dan pergantian adegan",
         )
         active, scene_times = analyze_media(source, ffmpeg, duration, has_audio)
+        check_cancelled()
 
         write_status(
             args.job_id,
@@ -354,6 +405,7 @@ def main():
         title = metadata.get("title") or "Video"
         channel = metadata.get("channel") or metadata.get("uploader") or "Unknown channel"
         for index, clip in enumerate(clips, start=1):
+            check_cancelled()
             start = clip["start"]
             end = clip["end"]
             time_range = f"{format_time(start)}–{format_time(end)}"
@@ -369,6 +421,7 @@ def main():
                 f"Merender klip {index}/{len(clips)}",
             )
             render_clip(ffmpeg, source, output, start, end, settings, dimensions)
+            check_cancelled()
             created.append({
                 "id": f"{args.job_id}-{index}",
                 "title": f"{title} · Klip {index}",
@@ -391,6 +444,9 @@ def main():
                 "clips": created,
             }, file_handle, ensure_ascii=False)
         write_status(args.job_id, args.owner_id, args.project_id, "completed", 100, "Selesai")
+    except ProcessingCancelled as error:
+        write_status(args.job_id, args.owner_id, args.project_id, "cancelled", 0, "Dibatalkan", str(error))
+        raise
     except Exception as error:
         write_status(args.job_id, args.owner_id, args.project_id, "failed", 100, "Gagal", str(error))
         raise

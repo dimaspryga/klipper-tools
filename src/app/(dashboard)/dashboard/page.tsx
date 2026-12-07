@@ -14,6 +14,7 @@ import { extractYouTubeId, youtubeUrlSchema, type AspectRatio } from "@/lib/sche
 import { Activity, Archive, Check, Clipboard, Download, Film, FolderArchive, LoaderCircle, LogOut, Play, Search, Sparkles, Trash2, WandSparkles } from "lucide-react";
 
 type Tab = "studio" | "library";
+type JobActivity = { id: string; level: "info" | "warning" | "error"; message: string; created_at: string };
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -26,6 +27,8 @@ export default function DashboardPage() {
   const downloadProject = useDownloadProject();
   const [search, setSearch] = useState("");
   const [ratioFilter, setRatioFilter] = useState<"all" | AspectRatio>("all");
+  const [cancelPending, setCancelPending] = useState(false);
+  const [cancelSubmitted, setCancelSubmitted] = useState(false);
   useEffect(() => {
     if (!loading && !user) router.replace("/login");
   }, [loading, router, user]);
@@ -37,7 +40,7 @@ export default function DashboardPage() {
     enabled: Boolean(workspace.activeJobId),
     refetchInterval: (query) => {
       const status = query.state.data?.status as string | undefined;
-      return status && !["completed", "failed"].includes(status) ? 2000 : false;
+      return status && !["completed", "failed", "cancelled"].includes(status) ? 2000 : false;
     },
     queryFn: async () => {
       const response = await fetch(`/api/clips/jobs/${workspace.activeJobId}`);
@@ -60,6 +63,9 @@ export default function DashboardPage() {
     } else if (job.status === "failed") {
       handledJobs.current.add(jobId);
       toast.error(job.error ?? "Pemrosesan klip gagal");
+    } else if (job.status === "cancelled") {
+      handledJobs.current.add(jobId);
+      toast.info("Pemrosesan klip dibatalkan");
     }
   }, [activeJob.data, workspace.activeJobId, queryClient]);
 
@@ -81,6 +87,7 @@ export default function DashboardPage() {
     if (!validUrl) return toast.error("Masukkan URL YouTube yang valid");
     try {
       const result = await processor.mutateAsync({ url: workspace.youtubeUrl, settings: workspace.settings });
+      setCancelSubmitted(false);
       workspace.setActiveJobId(result.jobId);
       toast.success("Pemrosesan klip dimulai");
     } catch (error) {
@@ -91,6 +98,24 @@ export default function DashboardPage() {
   function updateSetting<K extends keyof typeof workspace.settings>(key: K, value: (typeof workspace.settings)[K]) {
     const next = { ...workspace.settings, [key]: value };
     workspace.setSettings(next);
+  }
+
+  async function cancelActiveJob() {
+    const jobId = workspace.activeJobId;
+    if (!jobId || cancelPending || cancelSubmitted) return;
+    setCancelPending(true);
+    try {
+      const response = await fetch(`/api/clips/jobs/${jobId}/cancel`, { method: "POST" });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error ?? "Tidak dapat menghentikan job");
+      setCancelSubmitted(true);
+      await activeJob.refetch();
+      toast.info(result.status === "cancelled" ? "Job antrean dibatalkan" : "Permintaan stop dikirim ke worker");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "Tidak dapat menghentikan job");
+    } finally {
+      setCancelPending(false);
+    }
   }
 
   return (
@@ -214,11 +239,26 @@ export default function DashboardPage() {
         <div className="flex gap-4"><span className="text-emerald-400">● FFmpeg ready</span><span className="text-emerald-400">● Supabase ready</span></div>
         <button onClick={() => downloadProject().catch((error) => toast.error(error instanceof Error ? error.message : "Export gagal"))} className="h-8 flex items-center gap-2 rounded-lg border border-white/10 px-3 text-zinc-300 hover:bg-white/5"><FolderArchive size={13} />Download Project Source (.ZIP)</button>
       </footer>
-      {workspace.activeJobId && activeJob.data && !["completed", "failed"].includes(activeJob.data.status) && (
+      {workspace.activeJobId && (
         <ProcessingLoader
-          progress={Number(activeJob.data.progress ?? 0)}
-          status={String(activeJob.data.status)}
-          step={String(activeJob.data.step ?? "Menyiapkan worker")}
+          progress={Number(activeJob.data?.progress ?? 0)}
+          status={String(activeJob.data?.status ?? "queued")}
+          step={String(activeJob.data?.step ?? "Menunggu worker lokal")}
+          activity={(activeJob.data?.activity ?? []) as JobActivity[]}
+          createdAt={String(activeJob.data?.created_at ?? "")}
+          updatedAt={String(activeJob.data?.updated_at ?? "")}
+          error={String(activeJob.data?.error ?? "")}
+          queryError={activeJob.error instanceof Error ? activeJob.error.message : ""}
+          cancelRequested={Boolean(activeJob.data?.cancel_requested || cancelSubmitted)}
+          cancelPending={cancelPending}
+          onCancel={cancelActiveJob}
+          onClose={() => {
+            if (["completed", "failed", "cancelled"].includes(String(activeJob.data?.status))) {
+              workspace.setActiveJobId(null);
+              setCancelSubmitted(false);
+            }
+          }}
+          onRetry={() => void activeJob.refetch()}
         />
       )}
     </div>
@@ -242,7 +282,36 @@ async function downloadJobArchive(jobId: string) {
   window.setTimeout(() => URL.revokeObjectURL(objectUrl), 60_000);
 }
 
-function ProcessingLoader({ progress, status, step }: { progress: number; status: string; step: string }) {
+function ProcessingLoader({
+  progress,
+  status,
+  step,
+  activity,
+  createdAt,
+  updatedAt,
+  error,
+  queryError,
+  cancelRequested,
+  cancelPending,
+  onCancel,
+  onClose,
+  onRetry,
+}: {
+  progress: number;
+  status: string;
+  step: string;
+  activity: JobActivity[];
+  createdAt: string;
+  updatedAt: string;
+  error: string;
+  queryError: string;
+  cancelRequested: boolean;
+  cancelPending: boolean;
+  onCancel: () => void;
+  onClose: () => void;
+  onRetry: () => void;
+}) {
+  const [now, setNow] = useState(0);
   const stages = [
     { key: "downloading", label: "Mengambil video" },
     { key: "analyzing", label: "Menganalisis aktivitas audio dan adegan" },
@@ -250,6 +319,15 @@ function ProcessingLoader({ progress, status, step }: { progress: number; status
     { key: "rendering", label: "Merender file klip" },
   ];
   const activeStage = stages.findIndex((stage) => stage.key === status);
+  const isTerminal = ["completed", "failed", "cancelled"].includes(status);
+  const queueAge = createdAt ? now - Date.parse(createdAt) : 0;
+  const updateAge = updatedAt ? now - Date.parse(updatedAt) : 0;
+  const workerMayBeStalled = !isTerminal && status !== "queued" && updateAge > 60_000;
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 5000);
+    return () => window.clearInterval(timer);
+  }, []);
 
   return (
     <motion.div
@@ -264,7 +342,7 @@ function ProcessingLoader({ progress, status, step }: { progress: number; status
       <motion.section
         initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="relative w-full max-w-md overflow-hidden rounded-2xl border border-violet-400/20 bg-[#101116] p-6 shadow-[0_0_80px_rgba(124,58,237,0.18)]"
+        className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-violet-400/20 bg-[#101116] p-6 shadow-[0_0_80px_rgba(124,58,237,0.18)]"
       >
         <div className="pointer-events-none absolute -right-20 -top-20 h-48 w-48 rounded-full bg-violet-500/15 blur-3xl" />
         <div className="relative flex items-center gap-4">
@@ -283,7 +361,9 @@ function ProcessingLoader({ progress, status, step }: { progress: number; status
           </div>
           <div>
             <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-300">Local Clip Engine</p>
-            <h2 className="mt-1 text-lg font-semibold">Sedang memproses video</h2>
+            <h2 className="mt-1 text-lg font-semibold">
+              {status === "completed" ? "Pemrosesan selesai" : status === "failed" ? "Pemrosesan gagal" : status === "cancelled" ? "Job dibatalkan" : "Sedang memproses video"}
+            </h2>
           </div>
         </div>
 
@@ -305,9 +385,9 @@ function ProcessingLoader({ progress, status, step }: { progress: number; status
               const isDone = activeStage > index;
               const isActive = activeStage === index;
               return (
-                <div key={stage.key} className={`flex items-center gap-3 text-xs ${isDone || isActive ? "text-zinc-200" : "text-zinc-600"}`}>
+                <div key={stage.key} className={`flex items-center gap-3 text-xs ${isDone || isActive || (status === "completed" && activeStage < 0) ? "text-zinc-200" : "text-zinc-600"}`}>
                   <span className={`grid h-5 w-5 place-items-center rounded-full border ${isDone ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-300" : isActive ? "border-violet-400/40 bg-violet-400/10 text-violet-200" : "border-white/10"}`}>
-                    {isDone ? <Check size={12} /> : isActive ? <LoaderCircle size={12} className="animate-spin" /> : <span className="text-[9px]">{index + 1}</span>}
+                    {isDone || (status === "completed" && activeStage < 0) ? <Check size={12} /> : isActive ? <LoaderCircle size={12} className="animate-spin" /> : <span className="text-[9px]">{index + 1}</span>}
                   </span>
                   {stage.label}
                   {isActive && <motion.span className="ml-auto flex gap-1" aria-hidden="true">{[0, 1, 2].map((dot) => <motion.i key={dot} className="h-1 w-1 rounded-full bg-violet-300" animate={{ opacity: [0.2, 1, 0.2] }} transition={{ duration: 1, delay: dot * 0.18, repeat: Infinity }} />)}</motion.span>}
@@ -316,9 +396,65 @@ function ProcessingLoader({ progress, status, step }: { progress: number; status
             })}
           </div>
         </div>
-        <p className="relative mt-5 border-t border-white/[0.07] pt-4 text-[11px] leading-relaxed text-zinc-500">
-          Jangan tutup halaman ini. Setelah render selesai, ZIP berisi file klip akan mulai diunduh otomatis.
-        </p>
+
+        {status === "queued" && (
+          <p className={`mt-4 rounded-lg border p-3 text-xs ${queueAge > 30_000 ? "border-amber-400/30 bg-amber-400/5 text-amber-200" : "border-white/10 bg-white/[0.03] text-zinc-300"}`}>
+            {queueAge > 30_000
+              ? "Job masih antre. Worker lokal belum mengambilnya—pastikan terminal yang menjalankan scripts/supabase_worker.py aktif."
+              : "Job menunggu worker lokal. Pastikan komputer worker menyala dan terhubung ke internet."}
+          </p>
+        )}
+        {status === "cancelling" && (
+          <p className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/5 p-3 text-xs text-amber-200">
+            Perintah stop sudah dikirim. Worker perlu aktif untuk menghentikan proses; jika komputer worker offline, pembatalan belum terkonfirmasi.
+          </p>
+        )}
+        {workerMayBeStalled && (
+          <p className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/5 p-3 text-xs text-amber-200">
+            Tidak ada heartbeat worker lebih dari satu menit. Proses mungkin macet atau worker terputus; periksa log di komputer worker atau kirim perintah stop.
+          </p>
+        )}
+        {error && <p className="mt-3 rounded-lg border border-red-400/30 bg-red-400/5 p-3 text-xs text-red-200">{error}</p>}
+        {queryError && (
+          <div className="mt-3 rounded-lg border border-red-400/30 bg-red-400/5 p-3 text-xs text-red-200">
+            Gagal memuat status/log: {queryError}
+            <button onClick={onRetry} className="ml-2 underline">Coba lagi</button>
+          </div>
+        )}
+
+        <section className="mt-5 rounded-xl border border-white/10 bg-black/20 p-3">
+          <h3 className="mb-2 flex items-center gap-2 text-xs font-semibold text-zinc-200">
+            <Activity size={14} /> Log activity
+          </h3>
+          <ol aria-live="polite" className="max-h-40 space-y-2 overflow-y-auto">
+            {activity.length ? activity.slice(-12).map((event) => (
+              <li key={event.id} className="flex gap-2 text-[11px] leading-relaxed">
+                <time className="shrink-0 font-mono text-zinc-500">
+                  {new Date(event.created_at).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
+                </time>
+                <span className={event.level === "error" ? "text-red-300" : event.level === "warning" ? "text-amber-200" : "text-zinc-300"}>
+                  {event.message}
+                </span>
+              </li>
+            )) : (
+              <li className="text-[11px] text-zinc-500">Belum ada activity dari worker.</li>
+            )}
+          </ol>
+        </section>
+
+        <div className="mt-4 flex justify-end gap-2">
+          {isTerminal ? (
+            <button onClick={onClose} className="h-9 rounded-lg border border-white/10 px-4 text-xs text-zinc-200 hover:bg-white/5">Tutup</button>
+          ) : (
+            <button
+              onClick={onCancel}
+              disabled={cancelPending || cancelRequested}
+              className="h-9 rounded-lg border border-red-400/30 bg-red-400/10 px-4 text-xs font-semibold text-red-200 hover:bg-red-400/20 disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              {cancelPending ? "Mengirim perintah stop..." : cancelRequested ? "Menunggu worker berhenti..." : "Stop pemrosesan"}
+            </button>
+          )}
+        </div>
       </motion.section>
     </motion.div>
   );
