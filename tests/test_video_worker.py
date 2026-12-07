@@ -1,0 +1,63 @@
+import unittest
+
+from scripts.video_worker import (
+    active_intervals,
+    choose_clip_windows,
+    parse_silence_intervals,
+)
+
+
+class VideoWorkerTests(unittest.TestCase):
+    def test_silence_parser_handles_closed_and_trailing_intervals(self):
+        output = (
+            "silence_start: 2.5\n"
+            "silence_end: 5.0 | silence_duration: 2.5\n"
+            "silence_start: 9.0\n"
+        )
+
+        self.assertEqual(
+            parse_silence_intervals(output, 12.0),
+            [(2.5, 5.0), (9.0, 12.0)],
+        )
+
+    def test_active_intervals_exclude_detected_silence(self):
+        self.assertEqual(
+            active_intervals(10, [(2, 4), (7, 9)]),
+            [(0.0, 2), (4, 7), (9, 10)],
+        )
+
+    def test_audio_activity_ranks_windows_without_overlap(self):
+        clips = choose_clip_windows(
+            duration=120,
+            active=[(48, 76)],
+            scene_times=[],
+            target_count=2,
+            duration_range="15-30s",
+            has_audio=True,
+        )
+
+        self.assertEqual(len(clips), 2)
+        best_active_overlap = max(
+            min(clip["end"], 76) - max(clip["start"], 48)
+            for clip in clips
+        )
+        self.assertGreaterEqual(best_active_overlap, 20)
+        self.assertLessEqual(clips[0]["end"], clips[1]["start"])
+
+    def test_scene_activity_can_select_clips_without_audio(self):
+        clips = choose_clip_windows(
+            duration=120,
+            active=[],
+            scene_times=[45, 50, 55, 60],
+            target_count=1,
+            duration_range="15-30s",
+            has_audio=False,
+        )
+
+        self.assertEqual(len(clips), 1)
+        self.assertLessEqual(clips[0]["start"], 45)
+        self.assertGreaterEqual(clips[0]["end"], 60)
+
+
+if __name__ == "__main__":
+    unittest.main()

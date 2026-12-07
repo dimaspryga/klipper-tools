@@ -41,10 +41,6 @@ class SupabaseWorkerTests(unittest.TestCase):
             )
             for clip in clips:
                 (output_dir / clip["mp4"]).write_bytes(b"video")
-                if clip.get("srtId"):
-                    (output_dir / clip["srtId"]).write_text("subtitle", encoding="utf-8")
-                if clip.get("srtEn"):
-                    (output_dir / clip["srtEn"]).write_text("subtitle", encoding="utf-8")
             return Mock(poll=Mock(return_value=0), wait=Mock(return_value=0))
 
         return start
@@ -52,15 +48,10 @@ class SupabaseWorkerTests(unittest.TestCase):
     def test_completed_job_uploads_outputs_and_persists_clips(self):
         clip = {
             "mp4": "clip-1.mp4",
-            "srtId": "clip-1.id.srt",
-            "srtEn": "",
             "title": "Clip title",
             "hook": "Clip hook",
-            "languageMode": "id_only",
             "aspectRatio": "9:16",
             "duration": 20,
-            "viralScore": 80,
-            "styleName": "hormozi",
         }
         with (
             patch.object(supabase_worker, "OUTPUT_ROOT", self.output_root),
@@ -72,9 +63,10 @@ class SupabaseWorkerTests(unittest.TestCase):
         ):
             supabase_worker.process_job(self.job)
 
-        self.assertEqual(upload_file.call_count, 3)
+        self.assertEqual(upload_file.call_count, 2)
         self.assertEqual(api_request.call_args.args[:2], ("POST", "/rest/v1/generated_clips"))
         self.assertEqual(api_request.call_args.kwargs["json"][0]["storage_path"], "owner-id/job-id/clip-1.mp4")
+        self.assertEqual(api_request.call_args.kwargs["json"][0]["language_mode"], "none")
         self.assertEqual(update_project.call_args.args[1]["status"], "completed")
         self.assertEqual(update_job.call_args.args[1]["status"], "completed")
         self.assertFalse((self.output_root / "job-id").exists())

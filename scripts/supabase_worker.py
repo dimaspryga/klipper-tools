@@ -187,35 +187,15 @@ def process_job(job):
                 uploaded_paths.append(video_storage_path)
                 archive.write(video_path, video_name)
 
-                srt_id_path = None
-                if clip.get("srtId"):
-                    srt_name = str(clip["srtId"])
-                    srt_id_path = f"{owner_id}/{job_id}/{srt_name}"
-                    upload_file(output_dir / srt_name, srt_id_path, "application/x-subrip")
-                    uploaded_paths.append(srt_id_path)
-                    archive.write(output_dir / srt_name, srt_name)
-
-                srt_en_path = None
-                if clip.get("srtEn"):
-                    srt_name = str(clip["srtEn"])
-                    srt_en_path = f"{owner_id}/{job_id}/{srt_name}"
-                    upload_file(output_dir / srt_name, srt_en_path, "application/x-subrip")
-                    uploaded_paths.append(srt_en_path)
-                    archive.write(output_dir / srt_name, srt_name)
-
                 clip_rows.append({
                     "owner_id": owner_id,
                     "project_id": project_id,
                     "title": clip["title"],
                     "hook_caption": clip.get("hook", clip["title"]),
-                    "language_mode": clip["languageMode"],
+                    "language_mode": "none",
                     "aspect_ratio": clip["aspectRatio"],
                     "duration": clip["duration"],
-                    "viral_score": clip.get("viralScore"),
-                    "style_name": clip.get("styleName"),
                     "storage_path": video_storage_path,
-                    "caption_srt_id": srt_id_path,
-                    "caption_srt_en": srt_en_path,
                 })
 
         upload_file(archive_path, archive_storage_path, "application/zip")

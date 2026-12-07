@@ -1,6 +1,10 @@
 # Klipper
 
-The web app runs on Vercel, authentication/job queue/file storage use Supabase, and the Python/FFmpeg worker runs on your own Windows PC or server. The worker polls Supabase over outbound HTTPS; no public port is required. Your computer/server must remain on and connected for jobs to be processed.
+Klipper makes video clips with a Python worker that runs on your own Windows PC or server. The clip-selection logic is rule-based and runs locally; it does not use Whisper, AI APIs, online translation, or an external clip-processing service.
+
+The worker analyzes audio silence/activity and video scene changes with FFmpeg, ranks fixed-duration windows, and renders the selected windows. This is a technical heuristic only: it does not understand speech or context and cannot promise a clip will be interesting or viral. Automatic transcription, subtitles, and translation are not provided.
+
+The current source input is a YouTube URL. The worker uses the open-source `yt-dlp` downloader on your machine to fetch that source; the web preview is served by YouTube. Use videos you have the right to process. Supabase stores the queue and outputs, and Vercel hosts the web app. Neither service performs the clip analysis.
 
 ## 1. Configure Supabase
 
@@ -18,32 +22,31 @@ NEXT_PUBLIC_SUPABASE_ANON_KEY=your-supabase-publishable-key
 
 Use the Project URL, not the Supabase dashboard URL. Do not put a secret/service-role key in Vercel or a `NEXT_PUBLIC_` variable.
 
-## 3. Run the worker on your own Windows computer/server
+## 3. Run the local worker
 
 1. Clone or pull this repository onto the computer that will process clips.
-2. Install Python 3.12 and FFmpeg. Make sure `ffmpeg -version` works in PowerShell, or set `FFMPEG_PATH` to the full path of `ffmpeg.exe`.
-3. Install the worker dependencies:
+2. Install Python 3.12 and FFmpeg. Make sure `ffmpeg -version` and `ffprobe -version` work in PowerShell, or set `FFMPEG_PATH` to the full path of `ffmpeg.exe` (with `ffprobe.exe` beside it).
+3. Install the small worker dependencies:
 
    ```powershell
    py -3.12 -m pip install -r requirements-worker.txt
    ```
 
-4. In PowerShell, set the Supabase Project URL and a **newly rotated** server-only secret key, then start the worker:
+4. In PowerShell, set the Supabase Project URL and a newly rotated server-only secret key, then start the worker:
 
    ```powershell
    $env:SUPABASE_URL = "https://your-project-ref.supabase.co"
    $env:SUPABASE_SERVICE_ROLE_KEY = "your-new-server-only-secret-key"
-   $env:WHISPER_MODEL = "base"
    py -3.12 scripts/supabase_worker.py
    ```
 
-5. Keep that terminal open. The log should show `Worker aktif; polling antrean Supabase`. The Vercel website puts jobs in Supabase; this worker claims them, runs Python/FFmpeg, uploads MP4/SRT/ZIP to the private `clips-output` bucket, and stores clip metadata in `generated_clips`.
+5. Keep that terminal open. The log should show `Worker aktif; polling antrean Supabase`. The Vercel website puts jobs in Supabase; the local worker claims them, downloads the source with `yt-dlp`, analyzes it with FFmpeg, renders MP4 clips, and uploads them to the private `clips-output` bucket.
 
-The service-role key stays only on your worker computer/server. Never commit it, share it, or add a `NEXT_PUBLIC_` prefix. Jobs will remain queued while the worker computer is off.
+The service-role key stays only on the worker computer. Never commit or share it, and never add a `NEXT_PUBLIC_` prefix. Jobs remain queued while the worker is off. No public port is needed; the worker connects to Supabase over outbound HTTPS.
 
 ## Local web development
 
-Copy `.env.example` to `.env.local`, fill in the Project URL and Publishable key, then run:
+Copy `.env.example` to `.env.local` and fill in the Project URL and Publishable key, then run:
 
 ```powershell
 npm install

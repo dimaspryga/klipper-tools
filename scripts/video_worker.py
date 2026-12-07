@@ -2,373 +2,400 @@ import argparse
 import glob
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
-import urllib.parse
 from datetime import datetime, timezone
+from pathlib import Path
 
-from faster_whisper import WhisperModel
-from deep_translator import GoogleTranslator
 
-def find_ffmpeg():
-    configured = os.environ.get("FFMPEG_PATH")
-    if configured and os.path.isfile(configured):
+WORKSPACE_ROOT = Path(__file__).resolve().parent.parent
+OUTPUT_ROOT = WORKSPACE_ROOT / ".klipper-output"
+SILENCE_EVENT = re.compile(r"silence_(start|end):\s*(-?\d+(?:\.\d+)?)")
+SCENE_TIME = re.compile(r"pts_time:([0-9]+(?:\.[0-9]+)?)")
+
+
+def find_executable(environment_name, executable_name):
+    configured = os.environ.get(environment_name)
+    if configured:
+        if not os.path.isfile(configured):
+            raise RuntimeError(f"{environment_name} bukan file yang valid: {configured}")
         return configured
-    found = shutil.which("ffmpeg")
-    if found:
-        return found
-    matches = glob.glob(os.path.expanduser("~/AppData/Local/Microsoft/WinGet/Packages/**/ffmpeg.exe"), recursive=True)
-    return matches[0] if matches else "ffmpeg"
+    return shutil.which(executable_name) or executable_name
 
 
-def run_status(base_url, key, owner_id, job_id, project_id, status, progress, step, error=None):
-    output_dir = os.path.join(os.getcwd(), ".klipper-output", job_id)
-    os.makedirs(output_dir, exist_ok=True)
-    now = datetime.now(timezone.utc).isoformat()
-    values = {"id": job_id, "status": status, "progress": progress, "step": step, "updated_at": now}
-    if owner_id:
-        values["owner_id"] = owner_id
+def run_command(command, timeout):
+    result = subprocess.run(
+        command,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+        check=False,
+    )
+    if result.returncode:
+        raise RuntimeError(result.stdout[-4000:] or f"Perintah gagal: {command[0]}")
+    return result.stdout
+
+
+def write_status(job_id, owner_id, project_id, status, progress, step, error=None):
+    output_dir = OUTPUT_ROOT / job_id
+    output_dir.mkdir(parents=True, exist_ok=True)
+    values = {
+        "id": job_id,
+        "owner_id": owner_id,
+        "project_id": project_id,
+        "status": status,
+        "progress": progress,
+        "step": step,
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
     if error:
         values["error"] = error
-    with open(os.path.join(output_dir, "status.json"), "w", encoding="utf-8") as handle:
-        json.dump(values, handle, ensure_ascii=False)
+    with (output_dir / "status.json").open("w", encoding="utf-8") as file_handle:
+        json.dump(values, file_handle, ensure_ascii=False)
 
 
-def seconds_to_ass(value):
-    hours = int(value // 3600)
-    minutes = int((value % 3600) // 60)
-    seconds = value % 60
-    return f"{hours}:{minutes:02d}:{seconds:05.2f}"
+def ffprobe_path(ffmpeg_path):
+    executable_name = "ffprobe.exe" if os.name == "nt" else "ffprobe"
+    ffmpeg_file = Path(ffmpeg_path)
+    if ffmpeg_file.is_file():
+        sibling = ffmpeg_file.with_name(executable_name)
+        if sibling.is_file():
+            return str(sibling)
+    return shutil.which("ffprobe") or "ffprobe"
 
 
-def ass_escape(text):
-    return text.replace("\\", "\\\\").replace("{", "\\{").replace("}", "\\}")
-
-
-def ffmpeg_filter_path(path):
-    return path.replace("\\", "/").replace(":", "\\:")
-
-
-def create_ass(path, segments, language_mode, settings):
-    preset = settings.get("subtitlePresetId", "hormozi")
-    preset_styles = {
-        "hormozi": ("Arial", 58, "&H0000FFFF", "&H00FFFFFF", 5),
-        "neon": ("Trebuchet MS", 56, "&H00FFB0FF", "&H00E8F7FF", 4),
-        "podcast": ("Arial", 48, "&H00FFFFFF", "&H00C7D6FF", 2),
-        "minimal": ("Montserrat", 44, "&H00FFFFFF", "&H00FFFFFF", 1),
-    }
-    font_name, font_size, primary, secondary, outline = preset_styles.get(preset, preset_styles["hormozi"])
-    lines = [
-        "[Script Info]",
-        "ScriptType: v4.00+",
-        "PlayResX: 1080",
-        "PlayResY: 1920",
-        "WrapStyle: 0",
-        "",
-        "[V4+ Styles]",
-        "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding",
-        f"Style: ID,{font_name},{font_size},{primary},&H00FFFFFF,&H00111111,&H99000000,-1,0,0,0,100,100,0,0,1,{outline},2,5,70,70,310,1",
-        f"Style: EN,{font_name},30,{secondary},&H00FFFFFF,&H00111111,&H99000000,-1,0,0,0,100,100,0,0,1,2,1,5,70,70,250,1",
-        "",
-        "[Events]",
-        "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text",
-    ]
-    for segment in segments:
-        start = seconds_to_ass(max(0, segment["start"] - segment["_clip_start"]))
-        end = seconds_to_ass(max(0, segment["end"] - segment["_clip_start"]))
-        id_text = ass_escape(segment["text_id"]).replace("\n", " ")
-        if settings.get("autoEmoji"):
-            id_text = f"{id_text} \ud83d\udd25"
-        animation = settings.get("animationMode", "karaoke_highlight")
-        if animation == "pop_bounce":
-            id_text = f"{{\\fscx112\\fscy112\\t(0,120,\\fscx100\\fscy100)}}{id_text}"
-        elif animation == "word_by_word":
-            id_text = f"{{\\fad(40,40)}}{id_text}"
-        elif animation == "typewriter":
-            id_text = f"{{\\fad(20,20)}}{id_text}"
-        else:
-            id_text = f"{{\\fad(80,80)}}{id_text}"
-        if settings.get("keywordHighlight"):
-            hook_words = ("rahasia", "cara", "penting", "jangan", "harus", "viral", "secret", "how", "why", "must")
-            if any(word in id_text.lower() for word in hook_words):
-                id_text = f"{{\\b1\\c&H0000FFFF&}}{id_text}"
-        lines.append(f"Dialogue: 0,{start},{end},ID,,0,0,0,,{id_text}")
-        if language_mode != "id_only" and segment.get("text_en"):
-            en_text = ass_escape(segment["text_en"]).replace("\n", " ")
-            lines.append(f"Dialogue: 1,{start},{end},EN,,0,0,0,,{en_text}")
-    with open(path, "w", encoding="utf-8") as handle:
-        handle.write("\n".join(lines))
-
-
-def translate_to_indonesian(text, source_language):
-    if not text.strip():
-        return ""
-    if source_language == "id":
-        return text
-    try:
-        return GoogleTranslator(source="auto", target="id").translate(text[:4500])
-    except Exception:
-        return text
-
-
-def translate_to_english(text):
-    if not text.strip():
-        return ""
-    try:
-        return GoogleTranslator(source="auto", target="en").translate(text[:4500])
-    except Exception:
-        return ""
-
-
-def score_segments(segments, target_count, min_duration, max_duration):
-    if not segments:
-        return []
-    hook_words = (
-        "rahasia", "cara", "berhasil", "gagal", "penting", "gratis", "viral",
-        "jangan", "tidak", "harus", "sekali", "angka", "terbesar", "terbaik",
-        "secret", "how", "why", "mistake", "truth", "must", "never",
+def probe_media(source, ffprobe):
+    output = run_command(
+        [
+            ffprobe,
+            "-v", "error",
+            "-show_entries", "format=duration:stream=codec_type",
+            "-of", "json",
+            str(source),
+        ],
+        timeout=120,
     )
-    candidates = []
-    for index, segment in enumerate(segments):
-        text = segment["text"].lower()
-        keyword_score = sum(4 for word in hook_words if word in text)
-        length_score = min(len(text) / 140, 8)
-        candidates.append((keyword_score + length_score + max(0, 3 - index * 0.01), index, segment))
-    candidates.sort(reverse=True, key=lambda item: item[0])
+    try:
+        metadata = json.loads(output)
+        duration = float(metadata.get("format", {}).get("duration") or 0)
+    except (TypeError, ValueError, json.JSONDecodeError) as error:
+        raise RuntimeError("FFprobe tidak dapat membaca metadata video.") from error
+    streams = metadata.get("streams", [])
+    has_video = any(stream.get("codec_type") == "video" for stream in streams)
+    has_audio = any(stream.get("codec_type") == "audio" for stream in streams)
+    if not has_video:
+        raise RuntimeError("Sumber tidak memiliki stream video yang dapat diproses.")
+    if duration <= 0:
+        raise RuntimeError("Durasi video tidak valid atau tidak dapat dibaca.")
+    return duration, has_audio
 
-    selected = []
-    for _, index, segment in candidates:
-        if len(selected) >= target_count:
-            break
-        start = max(0.0, float(segment["start"]))
-        end = start + min(max_duration, max(min_duration, float(segment["end"]) - start))
-        if end > segments[-1]["end"]:
-            start = max(0.0, float(segments[-1]["end"]) - max_duration)
-            end = float(segments[-1]["end"])
-        if any(abs(start - item["start"]) < 12 for item in selected):
+
+def parse_silence_intervals(output, duration):
+    intervals = []
+    pending_start = None
+    for event in SILENCE_EVENT.finditer(output):
+        event_type = event.group(1)
+        timestamp = min(duration, max(0.0, float(event.group(2))))
+        if event_type == "start":
+            pending_start = timestamp
+        elif pending_start is not None:
+            if timestamp > pending_start:
+                intervals.append((pending_start, timestamp))
+            pending_start = None
+    if pending_start is not None and duration > pending_start:
+        intervals.append((pending_start, duration))
+    return intervals
+
+
+def active_intervals(duration, silence_intervals):
+    active = []
+    cursor = 0.0
+    for silence_start, silence_end in sorted(silence_intervals):
+        silence_start = min(duration, max(cursor, silence_start))
+        silence_end = min(duration, max(silence_start, silence_end))
+        if silence_start > cursor:
+            active.append((cursor, silence_start))
+        cursor = silence_end
+    if cursor < duration:
+        active.append((cursor, duration))
+    return active
+
+
+def analyze_media(source, ffmpeg, duration, has_audio):
+    command = [ffmpeg, "-hide_banner", "-i", str(source)]
+    if has_audio:
+        command.extend(["-af", "silencedetect=noise=-35dB:d=0.4"])
+    command.extend([
+        "-vf", "fps=1,scale=320:-2,select='gt(scene,0.25)',showinfo",
+        "-sn",
+        "-dn",
+        "-f", "null",
+        "-",
+    ])
+    output = run_command(command, timeout=max(900, int(duration * 2)))
+    silence = parse_silence_intervals(output, duration) if has_audio else []
+    active = active_intervals(duration, silence) if has_audio else []
+    scene_times = sorted({
+        float(match.group(1))
+        for match in SCENE_TIME.finditer(output)
+        if 0 < float(match.group(1)) < duration
+    })
+    return active, scene_times
+
+
+def active_duration(start, end, intervals):
+    return sum(
+        max(0.0, min(end, interval_end) - max(start, interval_start))
+        for interval_start, interval_end in intervals
+    )
+
+
+def choose_clip_windows(duration, active, scene_times, target_count, duration_range, has_audio):
+    duration_limits = {
+        "15-30s": (15.0, 30.0),
+        "30-60s": (30.0, 60.0),
+        "60-90s": (60.0, 90.0),
+    }
+    if duration_range not in duration_limits:
+        raise ValueError(f"Rentang durasi tidak didukung: {duration_range}")
+    if target_count < 1 or target_count > 5:
+        raise ValueError("Jumlah klip harus antara 1 dan 5.")
+
+    minimum, maximum = duration_limits[duration_range]
+    window_length = min(duration, (minimum + maximum) / 2)
+    if window_length <= 0:
+        return []
+
+    final_start = max(0.0, duration - window_length)
+    stride = max(1.0, min(5.0, window_length / 10))
+    starts = [index * stride for index in range(int(final_start / stride) + 1)]
+    if not starts or final_start - starts[-1] > 0.01:
+        starts.append(final_start)
+
+    candidates = []
+    for start in starts:
+        end = min(duration, start + window_length)
+        length = end - start
+        if length <= 0:
             continue
-        selected.append({"start": start, "end": end})
-    selected.sort(key=lambda item: item["start"])
-    return selected
+        active_ratio = active_duration(start, end, active) / length if has_audio else 0.0
+        scene_count = sum(start <= scene_time < end for scene_time in scene_times)
+        candidates.append((active_ratio, scene_count, start, end))
+
+    maximum_scene_count = max((candidate[1] for candidate in candidates), default=0)
+    ranked_candidates = []
+    for active_ratio, scene_count, start, end in candidates:
+        scene_ratio = scene_count / maximum_scene_count if maximum_scene_count else 0.0
+        score = 0.75 * active_ratio + 0.25 * scene_ratio if has_audio else scene_ratio
+        ranked_candidates.append((score, start, end))
+    ranked_candidates.sort(key=lambda item: (-item[0], item[1]))
+    selected = []
+    for _, start, end in ranked_candidates:
+        if any(start < selected_end and end > selected_start for selected_start, selected_end in selected):
+            continue
+        selected.append((start, end))
+        if len(selected) == target_count:
+            break
+    selected.sort(key=lambda item: item[0])
+    return [{"start": start, "end": end} for start, end in selected]
+
+
+def format_time(value):
+    total_seconds = max(0, int(value))
+    hours, remainder = divmod(total_seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    if hours:
+        return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+    return f"{minutes:02d}:{seconds:02d}"
+
+
+def download_source(url, workdir):
+    output_template = str(workdir / "source.%(ext)s")
+    output = run_command(
+        [
+            sys.executable,
+            "-m", "yt_dlp",
+            "--no-playlist",
+            "--write-info-json",
+            "-f", "bv*+ba/b",
+            "--merge-output-format", "mp4",
+            "-o", output_template,
+            url,
+        ],
+        timeout=1800,
+    )
+    candidates = [
+        Path(path)
+        for path in glob.glob(str(workdir / "source.*"))
+        if not path.endswith(".info.json")
+    ]
+    if not candidates:
+        raise RuntimeError(output[-4000:] or "yt-dlp tidak menghasilkan file video.")
+    candidates.sort(key=lambda path: (path.suffix.lower() != ".mp4", path.name))
+    source = candidates[0]
+    info_path = workdir / "source.info.json"
+    metadata = {}
+    if info_path.is_file():
+        with info_path.open("r", encoding="utf-8") as file_handle:
+            metadata = json.load(file_handle)
+    return source, metadata
+
+
+def render_clip(ffmpeg, source, output, start, end, settings, dimensions):
+    width, height = dimensions
+    video_filter = (
+        f"scale={width}:{height}:force_original_aspect_ratio=increase,"
+        f"crop={width}:{height},setsar=1"
+    )
+    if settings.get("punchZoom", False):
+        video_filter += f",zoompan=z='min(zoom+0.001,1.08)':d=1:s={width}x{height}:fps=30"
+    video_filter += ",format=yuv420p"
+    output_text = run_command(
+        [
+            ffmpeg,
+            "-y",
+            "-ss", f"{start:.3f}",
+            "-i", str(source),
+            "-t", f"{max(0.1, end - start):.3f}",
+            "-map", "0:v:0",
+            "-map", "0:a?",
+            "-vf", video_filter,
+            "-c:v", "libx264",
+            "-preset", "medium",
+            "-crf", "20",
+            "-c:a", "aac",
+            "-b:a", "192k",
+            "-movflags", "+faststart",
+            str(output),
+        ],
+        timeout=3600,
+    )
+    if not output.is_file() or output.stat().st_size < 1024:
+        raise RuntimeError(output_text[-4000:] or "FFmpeg tidak menghasilkan file klip yang valid.")
 
 
 def main():
-    parser = argparse.ArgumentParser()
+    parser = argparse.ArgumentParser(description="Pemotong klip lokal berbasis analisis sinyal FFmpeg.")
     parser.add_argument("--job-id", required=True)
     parser.add_argument("--project-id", required=True)
     parser.add_argument("--owner-id", required=True)
     parser.add_argument("--url", required=True)
     parser.add_argument("--settings", required=True)
-    parser.add_argument("--supabase-url", required=False)
-    parser.add_argument("--supabase-key", required=False)
     args = parser.parse_args()
-    settings = json.loads(args.settings)
 
-    workdir = tempfile.mkdtemp(prefix="klipper-")
-    output_dir = os.path.join(os.getcwd(), ".klipper-output", args.job_id)
-    os.makedirs(output_dir, exist_ok=True)
-    created = []
-    ffmpeg = find_ffmpeg()
     try:
-        run_status(args.supabase_url, args.supabase_key, args.owner_id, args.job_id, args.project_id, "downloading", 8, "Mengunduh video")
-        output_template = os.path.join(workdir, "source.%(ext)s")
-        download = subprocess.run(
-            [
-                sys.executable, "-m", "yt_dlp",
-                "--no-playlist",
-                "--write-info-json",
-                "-f", "bv*+ba/b",
-                "--merge-output-format", "mp4",
-                "-o", output_template,
-                args.url,
-            ],
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            text=True,
-            timeout=1800,
+        settings = json.loads(args.settings)
+    except json.JSONDecodeError as error:
+        raise ValueError("Pengaturan job bukan JSON yang valid.") from error
+    if not isinstance(settings, dict):
+        raise ValueError("Pengaturan job harus berupa objek JSON.")
+
+    dimensions_by_ratio = {
+        "9:16": (1080, 1920),
+        "1:1": (1080, 1080),
+        "16:9": (1920, 1080),
+    }
+    aspect_ratio = settings.get("aspectRatio")
+    if aspect_ratio not in dimensions_by_ratio:
+        raise ValueError(f"Rasio video tidak didukung: {aspect_ratio}")
+
+    target_count = settings.get("targetCount")
+    duration_range = settings.get("durationRange")
+    if not isinstance(target_count, int) or isinstance(target_count, bool):
+        raise ValueError("Jumlah klip tidak valid.")
+
+    ffmpeg = find_executable("FFMPEG_PATH", "ffmpeg")
+    ffprobe = ffprobe_path(ffmpeg)
+    output_dir = OUTPUT_ROOT / args.job_id
+    output_dir.mkdir(parents=True, exist_ok=True)
+    workdir = Path(tempfile.mkdtemp(prefix="klipper-"))
+    try:
+        write_status(args.job_id, args.owner_id, args.project_id, "downloading", 8, "Mengunduh video")
+        source, metadata = download_source(args.url, workdir)
+        duration, has_audio = probe_media(source, ffprobe)
+
+        write_status(
+            args.job_id,
+            args.owner_id,
+            args.project_id,
+            "analyzing",
+            28,
+            "Menganalisis aktivitas audio dan pergantian adegan",
         )
-        if download.returncode != 0:
-            raise RuntimeError(download.stdout[-4000:])
+        active, scene_times = analyze_media(source, ffmpeg, duration, has_audio)
 
-        source = next((path for path in glob.glob(os.path.join(workdir, "source.*")) if path.endswith(".mp4")), None)
-        info_files = glob.glob(os.path.join(workdir, "source*.info.json"))
-        if not source:
-            raise RuntimeError("yt-dlp tidak menghasilkan file MP4")
-        metadata = {}
-        if info_files:
-            with open(info_files[0], "r", encoding="utf-8") as handle:
-                metadata = json.load(handle)
+        write_status(
+            args.job_id,
+            args.owner_id,
+            args.project_id,
+            "clipping",
+            45,
+            "Memilih segmen berdasarkan sinyal video",
+        )
+        clips = choose_clip_windows(
+            duration,
+            active,
+            scene_times,
+            target_count,
+            duration_range,
+            has_audio,
+        )
+        if not clips:
+            raise RuntimeError("Tidak ada segmen video yang dapat dibuat menjadi klip.")
 
-        title = metadata.get("title", "Video YouTube")
+        dimensions = dimensions_by_ratio[aspect_ratio]
+        created = []
+        title = metadata.get("title") or "Video"
         channel = metadata.get("channel") or metadata.get("uploader") or "Unknown channel"
-        duration = int(metadata.get("duration") or 0)
-
-        run_status(args.supabase_url, args.supabase_key, args.owner_id, args.job_id, args.project_id, "transcribing", 28, "Transkripsi & penerjemahan ID/EN")
-        model_name = os.environ.get("WHISPER_MODEL", "base")
-        model = WhisperModel(model_name, device="cpu", compute_type="int8")
-        segments_iter, detected = model.transcribe(source, word_timestamps=True, vad_filter=True)
-        detected_language = detected.language if detected.language else "id"
-        transcript = []
-        for segment in segments_iter:
-            text = segment.text.strip()
-            if text:
-                text_id = translate_to_indonesian(text, detected_language)
-                text_en = translate_to_english(text) if settings["languageMode"] != "id_only" else ""
-                transcript.append({
-                    "start": float(segment.start),
-                    "end": float(segment.end),
-                    "text": text,
-                    "text_id": text_id,
-                    "text_en": text_en,
-                })
-
-        run_status(args.supabase_url, args.supabase_key, args.owner_id, args.job_id, args.project_id, "clipping", 48, "Mendeteksi momen viral")
-        duration_range = settings["durationRange"]
-        if duration_range == "15-30s":
-            min_duration, max_duration = 15, 30
-        elif duration_range == "60-90s":
-            min_duration, max_duration = 60, 90
-        else:
-            min_duration, max_duration = 30, 60
-        clips = score_segments(transcript, int(settings["targetCount"]), min_duration, max_duration)
-        if not clips:
-            usable_duration = duration or (float(transcript[-1]["end"]) if transcript else 0)
-            target_count = min(int(settings["targetCount"]), 5)
-            if usable_duration <= 0:
-                raise RuntimeError("Video tidak memiliki durasi atau transkrip yang dapat diproses")
-            for index in range(target_count):
-                clip_duration = min(max_duration, max(min_duration, usable_duration / max(1, target_count)))
-                start = min(max(0.0, usable_duration - clip_duration), (usable_duration / max(1, target_count)) * index)
-                end = min(usable_duration, start + clip_duration)
-                if end - start < 1:
-                    continue
-                clips.append({"start": start, "end": end})
-            clips = sorted(clips, key=lambda item: item["start"])
-        if not clips:
-            raise RuntimeError("Tidak ada momen klip yang dapat dibuat")
-
-        run_status(args.supabase_url, args.supabase_key, args.owner_id, args.job_id, args.project_id, "rendering", 62, "Render subtitle, zoom & SFX")
-        aspect = settings["aspectRatio"]
-        dimensions = {"9:16": (1080, 1920), "1:1": (1080, 1080), "16:9": (1920, 1080)}[aspect]
-        width, height = dimensions
-
         for index, clip in enumerate(clips, start=1):
-            clip_start = clip["start"]
-            clip_end = clip["end"]
-            clip_segments = []
-            for segment in transcript:
-                if segment["end"] >= clip_start and segment["start"] <= clip_end:
-                    item = dict(segment)
-                    item["_clip_start"] = clip_start
-                    clip_segments.append(item)
+            start = clip["start"]
+            end = clip["end"]
+            time_range = f"{format_time(start)}–{format_time(end)}"
+            filename = f"clip-{index}.mp4"
+            output = output_dir / filename
 
-            ass_path = os.path.join(workdir, f"clip-{index}.ass")
-            create_ass(ass_path, clip_segments, settings["languageMode"], settings)
-            output = os.path.join(output_dir, f"clip-{index}.mp4")
-            video_filter = (
-                f"scale={width}:{height}:force_original_aspect_ratio=increase,"
-                f"crop={width}:{height},"
-                f"eq=contrast=1.06:saturation=1.08"
+            write_status(
+                args.job_id,
+                args.owner_id,
+                args.project_id,
+                "rendering",
+                62 + int((index - 1) / max(1, len(clips)) * 32),
+                f"Merender klip {index}/{len(clips)}",
             )
-            if settings["punchZoom"]:
-                video_filter += f",zoompan=z='min(zoom+0.0008,1.12)':d=20:s={width}x{height}:fps=30"
-            video_filter += f",ass='{ffmpeg_filter_path(ass_path)}'"
-
-            command = [
-                ffmpeg, "-y",
-                "-ss", f"{clip_start:.3f}",
-                "-i", source,
-                "-t", f"{max(1, clip_end - clip_start):.3f}",
-                "-vf", video_filter,
-                "-c:v", "libx264",
-                "-preset", "medium",
-                "-crf", "20",
-                "-c:a", "aac",
-                "-b:a", "192k",
-                "-movflags", "+faststart",
-                output,
-            ]
-            rendered = subprocess.run(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=3600)
-            if rendered.returncode != 0:
-                raise RuntimeError(rendered.stdout[-4000:])
-            if not os.path.isfile(output) or os.path.getsize(output) < 1024:
-                raise RuntimeError("FFmpeg tidak menghasilkan file klip yang valid")
-
-            srt_id = ""
-            srt_en = ""
-            for lang_index, lang_key in enumerate(["text_id", "text_en"]):
-                if lang_key == "text_en" and settings["languageMode"] == "id_only":
-                    continue
-                srt_lines = []
-                for srt_index, segment in enumerate(clip_segments, start=1):
-                    if not segment.get(lang_key):
-                        continue
-                    srt_start = max(0, segment["start"] - clip_start)
-                    srt_end = max(srt_start + 0.1, segment["end"] - clip_start)
-                    srt_lines.append(
-                        f"{srt_index}\n"
-                        f"{format_srt_time(srt_start)} --> {format_srt_time(srt_end)}\n"
-                        f"{segment[lang_key]}\n"
-                    )
-                if srt_lines:
-                    srt_content = "\n".join(srt_lines)
-                    srt_name = "id" if lang_key == "text_id" else "en"
-                    srt_path = os.path.join(output_dir, f"clip-{index}.{srt_name}.srt")
-                    with open(srt_path, "w", encoding="utf-8") as handle:
-                        handle.write(srt_content)
-                    if lang_key == "text_id":
-                        srt_id = srt_path
-                    else:
-                        srt_en = srt_path
-
-            hook = clip_segments[0]["text_id"] if clip_segments else title
-            hook = hook[:120]
-            viral_score = min(99, 68 + len(clip_segments) * 3 + (4 if settings["keywordHighlight"] else 0))
+            render_clip(ffmpeg, source, output, start, end, settings, dimensions)
             created.append({
                 "id": f"{args.job_id}-{index}",
-                "title": hook[:80],
-                "hook": hook,
-                "languageMode": settings["languageMode"],
-                "aspectRatio": aspect,
-                "duration": int(clip_end - clip_start),
-                "viralScore": viral_score,
-                "styleName": settings["subtitlePresetId"],
-                "mp4": os.path.basename(output),
-                "srtId": os.path.basename(srt_id) if srt_id else "",
-                "srtEn": os.path.basename(srt_en) if srt_en else "",
-                "srtIdUrl": f"/api/clips/jobs/{args.job_id}/download?file={os.path.basename(srt_id)}" if srt_id else "",
-                "srtEnUrl": f"/api/clips/jobs/{args.job_id}/download?file={os.path.basename(srt_en)}" if srt_en else "",
+                "title": f"{title} · Klip {index}",
+                "hook": f"Waktu sumber: {time_range}",
+                "aspectRatio": aspect_ratio,
+                "duration": round(end - start),
+                "sourceStart": round(start, 3),
+                "sourceEnd": round(end, 3),
+                "mp4": filename,
                 "createdAt": datetime.now(timezone.utc).isoformat(),
-                "favorite": False,
-                "url": f"/api/clips/jobs/{args.job_id}/download?file={os.path.basename(output)}",
             })
-            progress = 62 + int((index / max(1, len(clips))) * 32)
-            run_status(args.supabase_url, args.supabase_key, args.owner_id, args.job_id, args.project_id, "rendering", progress, f"Render klip {index}/{len(clips)}")
 
-        with open(os.path.join(output_dir, "manifest.json"), "w", encoding="utf-8") as handle:
+        with (output_dir / "manifest.json").open("w", encoding="utf-8") as file_handle:
             json.dump({
                 "jobId": args.job_id,
                 "title": title,
                 "channel": channel,
-                "duration": duration,
+                "duration": round(duration),
+                "analysis": "rule-based-audio-activity-and-scene-changes",
                 "clips": created,
-            }, handle, ensure_ascii=False)
-        run_status(args.supabase_url, args.supabase_key, args.owner_id, args.job_id, args.project_id, "completed", 100, "Selesai")
+            }, file_handle, ensure_ascii=False)
+        write_status(args.job_id, args.owner_id, args.project_id, "completed", 100, "Selesai")
     except Exception as error:
-        run_status(args.supabase_url, args.supabase_key, args.owner_id, args.job_id, args.project_id, "failed", 100, "Gagal", str(error))
+        write_status(args.job_id, args.owner_id, args.project_id, "failed", 100, "Gagal", str(error))
         raise
     finally:
         shutil.rmtree(workdir, ignore_errors=True)
-
-
-def format_srt_time(value):
-    hours = int(value // 3600)
-    minutes = int((value % 3600) // 60)
-    seconds = int(value % 60)
-    milliseconds = int((value - int(value)) * 1000)
-    return f"{hours:02d}:{minutes:02d}:{seconds:02d},{milliseconds:03d}"
 
 
 if __name__ == "__main__":
