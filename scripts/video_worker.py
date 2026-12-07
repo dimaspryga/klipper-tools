@@ -8,6 +8,8 @@ import subprocess
 import sys
 import tempfile
 import time
+from queue import Empty, Queue
+from threading import Thread
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -16,6 +18,7 @@ WORKSPACE_ROOT = Path(__file__).resolve().parent.parent
 OUTPUT_ROOT = WORKSPACE_ROOT / ".klipper-output"
 SILENCE_EVENT = re.compile(r"silence_(start|end):\s*(-?\d+(?:\.\d+)?)")
 SCENE_TIME = re.compile(r"pts_time:([0-9]+(?:\.[0-9]+)?)")
+DOWNLOAD_PROGRESS = re.compile(r"__KLIPPER_PROGRESS__\s*([0-9]+(?:\.[0-9]+)?)")
 CANCEL_FILE = None
 
 
@@ -32,7 +35,7 @@ def find_executable(environment_name, executable_name):
     return shutil.which(executable_name) or executable_name
 
 
-def run_command(command, timeout):
+def run_command(command, timeout, on_output_line=None):
     process = subprocess.Popen(
         command,
         stdout=subprocess.PIPE,
@@ -44,6 +47,80 @@ def run_command(command, timeout):
     )
     deadline = time.monotonic() + timeout
     output = ""
+
+    if on_output_line is not None:
+        output_queue = Queue()
+
+        def enqueue_output():
+            try:
+                for line in process.stdout:
+                    output_queue.put(line)
+            finally:
+                process.stdout.close()
+                output_queue.put(None)
+
+        reader = Thread(target=enqueue_output, daemon=True)
+        reader.start()
+        stream_closed = False
+
+        def stop_and_collect():
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait()
+            reader.join(timeout=10)
+            if reader.is_alive():
+                process.kill()
+                process.wait()
+                reader.join()
+            while True:
+                try:
+                    line = output_queue.get_nowait()
+                except Empty:
+                    break
+                if line is not None:
+                    output_chunks.append(line)
+            return "".join(output_chunks)
+
+        output_chunks = []
+        try:
+            while process.poll() is None or not stream_closed:
+                if CANCEL_FILE and CANCEL_FILE.exists():
+                    stop_and_collect()
+                    raise ProcessingCancelled("Permintaan stop diterima saat menjalankan proses media.")
+
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    collected = stop_and_collect()
+                    raise subprocess.TimeoutExpired(command, timeout, output=collected)
+
+                try:
+                    line = output_queue.get(timeout=min(0.1, remaining))
+                except Empty:
+                    continue
+                if line is None:
+                    stream_closed = True
+                    continue
+                output_chunks.append(line)
+                on_output_line(line)
+
+            output = "".join(output_chunks)
+        except Exception:
+            if process.poll() is None:
+                process.kill()
+                process.wait()
+            reader.join(timeout=10)
+            raise
+
+        if CANCEL_FILE and CANCEL_FILE.exists():
+            raise ProcessingCancelled("Permintaan stop diterima saat proses media selesai.")
+        if process.returncode:
+            raise RuntimeError(output[-4000:] or f"Perintah gagal: {command[0]}")
+        return output
+
     try:
         while True:
             if CANCEL_FILE and CANCEL_FILE.exists():
@@ -261,20 +338,28 @@ def format_time(value):
     return f"{minutes:02d}:{seconds:02d}"
 
 
-def download_source(url, workdir):
+def download_source(url, workdir, on_progress=None):
     output_template = str(workdir / "source.%(ext)s")
+    def handle_output_line(line):
+        match = DOWNLOAD_PROGRESS.search(line)
+        if match and on_progress:
+            on_progress(float(match.group(1)))
+
     output = run_command(
         [
             sys.executable,
             "-m", "yt_dlp",
             "--no-playlist",
             "--write-info-json",
+            "--newline",
+            "--progress-template", "download:__KLIPPER_PROGRESS__%(progress._percent)s",
             "-f", "bv*+ba/b",
             "--merge-output-format", "mp4",
             "-o", output_template,
             url,
         ],
         timeout=1800,
+        on_output_line=handle_output_line,
     )
     candidates = [
         Path(path)
@@ -366,7 +451,25 @@ def main():
     workdir = Path(tempfile.mkdtemp(prefix="klipper-"))
     try:
         write_status(args.job_id, args.owner_id, args.project_id, "downloading", 8, "Mengunduh video")
-        source, metadata = download_source(args.url, workdir)
+        last_download_bucket = -1
+
+        def report_download_progress(percent):
+            nonlocal last_download_bucket
+            bucket = min(100, max(0, int(percent // 5) * 5))
+            if bucket == last_download_bucket:
+                return
+            last_download_bucket = bucket
+            progress = 8 + round(bucket * 0.17)
+            write_status(
+                args.job_id,
+                args.owner_id,
+                args.project_id,
+                "downloading",
+                progress,
+                f"Mengunduh video ({bucket}%)",
+            )
+
+        source, metadata = download_source(args.url, workdir, report_download_progress)
         check_cancelled()
         duration, has_audio = probe_media(source, ffprobe)
 

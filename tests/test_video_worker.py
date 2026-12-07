@@ -9,6 +9,7 @@ from scripts.video_worker import (
     ProcessingCancelled,
     active_intervals,
     choose_clip_windows,
+    download_source,
     parse_silence_intervals,
     run_command,
 )
@@ -79,6 +80,32 @@ class VideoWorkerTests(unittest.TestCase):
                         )
             finally:
                 timer.cancel()
+
+    def test_run_command_streams_output_lines_to_callback(self):
+        output_lines = []
+        output = run_command(
+            [sys.executable, "-c", "print('first'); print('second')"],
+            timeout=10,
+            on_output_line=output_lines.append,
+        )
+
+        self.assertEqual(output, "first\nsecond\n")
+        self.assertEqual(output_lines, ["first\n", "second\n"])
+
+    def test_download_source_reports_yt_dlp_progress(self):
+        with tempfile.TemporaryDirectory() as folder:
+            progress = []
+
+            def fake_run_command(command, timeout, on_output_line):
+                output_template = command[command.index("-o") + 1]
+                Path(output_template.replace("%(ext)s", "mp4")).write_bytes(b"video")
+                on_output_line("__KLIPPER_PROGRESS__25.0\n")
+                return ""
+
+            with patch("scripts.video_worker.run_command", side_effect=fake_run_command):
+                download_source("https://example.test/video", Path(folder), progress.append)
+
+            self.assertEqual(progress, [25.0])
 
 
 if __name__ == "__main__":

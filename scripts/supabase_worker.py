@@ -219,6 +219,12 @@ def process_job(job):
                 if status:
                     current = (status.get("status"), status.get("progress"), status.get("step"))
                     if current != previous_status and status.get("status") not in {"completed", "failed"}:
+                        logger.info(
+                            "Job %s: %s (%s%%)",
+                            job_id,
+                            status.get("step", "Memproses video"),
+                            int(status.get("progress", 0)),
+                        )
                         update_job(job_id, {
                             "status": status.get("status", "rendering"),
                             "progress": int(status.get("progress", 0)),

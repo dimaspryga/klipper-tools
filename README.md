@@ -40,7 +40,7 @@ Use the Project URL, not the Supabase dashboard URL. Do not put a secret/service
    py -3.12 scripts/supabase_worker.py
    ```
 
-5. Keep that terminal open. The log should show `Worker aktif; polling antrean Supabase`. The Vercel website puts jobs in Supabase; the local worker claims them, downloads the source with `yt-dlp`, analyzes it with FFmpeg, renders MP4 clips, and uploads them to the private `clips-output` bucket. Job activity and worker heartbeats appear in the web progress panel. Queued jobs can be cancelled immediately; active jobs receive a stop request that the online worker handles cooperatively.
+5. Keep that terminal open. The log should show `Worker aktif; polling antrean Supabase`. The Vercel website puts jobs in Supabase; the local worker claims them, downloads the source with `yt-dlp`, analyzes it with FFmpeg, renders MP4 clips, and uploads them to the private `clips-output` bucket. Download progress is reported in 5% steps to the terminal and web activity panel; processing a queue remains sequential. Queued jobs can be cancelled immediately; active jobs receive a stop request that the online worker handles cooperatively.
 
 The service-role key stays only on the worker computer. Never commit or share it, and never add a `NEXT_PUBLIC_` prefix. Jobs remain queued while the worker is off. No public port is needed; the worker connects to Supabase over outbound HTTPS.
 
