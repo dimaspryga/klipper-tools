@@ -15,11 +15,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const supabase = createSupabaseBrowserClient();
-    if (!supabase) return;
-    supabase.auth.getUser().then(({ data }) => {
+    if (!supabase) {
+      return;
+    }
+    void supabase.auth.getUser().then(({ data }) => {
       setUser(data.user ? { id: data.user.id, email: data.user.email } : null);
       setLoading(false);
     });
+    const { data: subscription } = supabase.auth.onAuthStateChange((_event, session) => {
+      setUser(session?.user ? { id: session.user.id, email: session.user.email } : null);
+      setLoading(false);
+    });
+    return () => subscription.subscription.unsubscribe();
   }, []);
 
   async function signIn(email: string, password: string) {
