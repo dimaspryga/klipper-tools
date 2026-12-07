@@ -1,28 +1,49 @@
-import { readdir, readFile, rm } from "node:fs/promises";
-import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
-import { getAuthenticatedUser } from "@/lib/supabase/server";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
+
+const STORAGE_BUCKET = "clips-output";
+
 export async function DELETE(
   _request: NextRequest,
   context: { params: Promise<{ id: string }> },
 ) {
-  const user = await getAuthenticatedUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return NextResponse.json({ error: "Konfigurasi Supabase belum tersedia" }, { status: 503 });
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
   const { id } = await context.params;
-  const root = path.join(process.cwd(), ".klipper-output");
-  let removed = false;
-  for (const jobId of await readdir(root).catch(() => [])) {
-    try {
-      const status = JSON.parse(await readFile(path.join(root, jobId, "status.json"), "utf8"));
-      if (status.owner_id && status.owner_id !== user.id) continue;
-      const manifest = JSON.parse(await readFile(path.join(root, jobId, "manifest.json"), "utf8"));
-      if (manifest.clips.some((clip: { id: string }) => clip.id === id)) {
-        await rm(path.join(root, jobId), { recursive: true, force: true });
-        removed = true;
-        break;
-      }
-    } catch {}
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id)) {
+    return NextResponse.json({ error: "Klip tidak valid" }, { status: 400 });
   }
-  if (!removed) return NextResponse.json({ error: "Klip tidak ditemukan" }, { status: 404 });
+
+  const { data: clip, error: lookupError } = await supabase
+    .from("generated_clips")
+    .select("id,storage_path,caption_srt_id,caption_srt_en")
+    .eq("id", id)
+    .maybeSingle();
+  if (lookupError) {
+    console.error("Gagal mencari klip di Supabase:", lookupError);
+    return NextResponse.json({ error: "Gagal mencari klip" }, { status: 500 });
+  }
+  if (!clip) return NextResponse.json({ error: "Klip tidak ditemukan" }, { status: 404 });
+
+  const storagePaths = [clip.storage_path, clip.caption_srt_id, clip.caption_srt_en].filter(
+    (storagePath): storagePath is string => Boolean(storagePath),
+  );
+  if (storagePaths.length) {
+    const { error: storageError } = await supabase.storage.from(STORAGE_BUCKET).remove(storagePaths);
+    if (storageError) {
+      console.error("Gagal menghapus file klip dari Supabase Storage:", storageError);
+      return NextResponse.json({ error: "Gagal menghapus file klip" }, { status: 500 });
+    }
+  }
+
+  const { error: deleteError } = await supabase.from("generated_clips").delete().eq("id", id);
+  if (deleteError) {
+    console.error("Gagal menghapus data klip dari Supabase:", deleteError);
+    return NextResponse.json({ error: "Gagal menghapus data klip" }, { status: 500 });
+  }
+
   return NextResponse.json({ deleted: true });
 }

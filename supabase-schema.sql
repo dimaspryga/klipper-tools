@@ -65,9 +65,71 @@ create table if not exists public.processing_jobs (
   progress integer not null default 0,
   step text,
   error text,
+  archive_path text,
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+alter table public.processing_jobs
+  add column if not exists archive_path text;
+
+create or replace function public.claim_next_processing_job()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public, auth
+as $$
+declare
+  claimed_job public.processing_jobs%rowtype;
+  source_project public.video_projects%rowtype;
+begin
+  if auth.role() is distinct from 'service_role' then
+    raise exception 'Only the worker service role may claim jobs';
+  end if;
+
+  select *
+    into claimed_job
+    from public.processing_jobs
+    where status = 'queued'
+    order by created_at
+    limit 1
+    for update skip locked;
+
+  if not found then
+    return null;
+  end if;
+
+  update public.processing_jobs
+    set status = 'downloading',
+        progress = 5,
+        step = 'Worker Railway mengambil job',
+        error = null,
+        updated_at = now()
+    where id = claimed_job.id
+    returning * into claimed_job;
+
+  update public.video_projects
+    set status = 'processing',
+        updated_at = now()
+    where id = claimed_job.project_id
+    returning * into source_project;
+
+  if not found then
+    raise exception 'Project for queued job % was not found', claimed_job.id;
+  end if;
+
+  return jsonb_build_object(
+    'id', claimed_job.id,
+    'owner_id', claimed_job.owner_id,
+    'project_id', claimed_job.project_id,
+    'source_url', source_project.source_url,
+    'settings', source_project.settings
+  );
+end;
+$$;
+
+revoke all on function public.claim_next_processing_job() from public, anon, authenticated;
+grant execute on function public.claim_next_processing_job() to service_role;
 
 create or replace function public.handle_new_user()
 returns trigger
@@ -94,11 +156,17 @@ alter table public.video_projects enable row level security;
 alter table public.generated_clips enable row level security;
 alter table public.processing_jobs enable row level security;
 
+drop policy if exists "owners manage profiles" on public.user_profiles;
 create policy "owners manage profiles" on public.user_profiles for all using (auth.uid() = id) with check (auth.uid() = id);
+drop policy if exists "owners manage subtitle presets" on public.subtitle_presets;
 create policy "owners manage subtitle presets" on public.subtitle_presets for all using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
+drop policy if exists "owners manage effect presets" on public.effect_presets;
 create policy "owners manage effect presets" on public.effect_presets for all using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
+drop policy if exists "owners manage projects" on public.video_projects;
 create policy "owners manage projects" on public.video_projects for all using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
+drop policy if exists "owners manage clips" on public.generated_clips;
 create policy "owners manage clips" on public.generated_clips for all using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
+drop policy if exists "owners manage jobs" on public.processing_jobs;
 create policy "owners manage jobs" on public.processing_jobs for all using (auth.uid() = owner_id) with check (auth.uid() = owner_id);
 
 insert into storage.buckets (id, name, public) values ('clips-output', 'clips-output', false)

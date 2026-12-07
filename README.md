@@ -1,36 +1,57 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Klipper
 
-## Getting Started
+Production setup: Next.js web app on Vercel, Supabase for authentication/database/private file storage, and the Python video worker on Railway. Supabase stores and queues jobs but does not execute this Python/FFmpeg worker.
 
-First, run the development server:
+## 1. Configure Supabase
 
-```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+1. Run the single `supabase-schema.sql` file in the Supabase SQL Editor. It creates the tables and bucket, adds the archive path, and defines the service-role-only atomic queue claim function. It is safe to run again.
+2. In **Project Settings > API**, copy the Project URL and Publishable key. Create the first user in **Authentication > Users**.
+
+## 2. Deploy the web app
+
+Set these variables in Vercel for the required environments, then redeploy:
+
+```env
+NEXT_PUBLIC_SUPABASE_URL=https://your-project-ref.supabase.co
+NEXT_PUBLIC_SUPABASE_ANON_KEY=your-supabase-publishable-key
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Use the Project URL, not the Supabase dashboard URL. Never add the secret/service-role key to a `NEXT_PUBLIC_` variable or the Vercel web app.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## 3. Deploy the Railway worker
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+1. Create a Railway service from this repository.
+2. In the service build settings, select **Dockerfile** and set the Dockerfile path to `Dockerfile.worker`.
+3. Set these Railway variables:
 
-## Learn More
+   ```env
+   SUPABASE_URL=https://your-project-ref.supabase.co
+   SUPABASE_SERVICE_ROLE_KEY=your-rotated-server-only-secret-key
+   WHISPER_MODEL=base
+   JOB_POLL_SECONDS=3
+   ```
 
-To learn more about Next.js, take a look at the following resources:
+4. Deploy and check the Railway logs for `Railway worker aktif; polling antrean Supabase`.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+The worker claims jobs from `processing_jobs`, runs Python/FFmpeg, uploads MP4/SRT/ZIP files to the private `clips-output` bucket, and writes clip metadata back to `generated_clips`. Keep only one worker replica unless you have checked the Railway resource limits for concurrent Whisper jobs.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Local development
 
-## Deploy on Vercel
+Install Node.js, Python 3.12, and FFmpeg. Make sure `ffmpeg -version` works, then run:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```powershell
+npm install
+py -3.12 -m pip install -r requirements-worker.txt
+Copy-Item .env.example .env.local
+npm run dev
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+For local web development, put the Supabase Project URL and Publishable key in `.env.local`, then open `http://localhost:3000`. To process local jobs, start the worker in a second PowerShell terminal:
+
+```powershell
+$env:SUPABASE_URL = "https://your-project-ref.supabase.co"
+$env:SUPABASE_SERVICE_ROLE_KEY = "your-new-server-only-secret-key"
+py -3.12 scripts/railway_worker.py
+```
+
+Set the worker secret in Railway's service variables for production; do not commit it or put it in a `NEXT_PUBLIC_` variable.

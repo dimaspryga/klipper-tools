@@ -1,14 +1,12 @@
-import { spawn } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { writeFile, mkdir } from "node:fs/promises";
-import path from "node:path";
 import { NextRequest, NextResponse } from "next/server";
 import { youtubeUrlSchema, clipSettingsSchema } from "@/lib/schemas/clipper.schema";
-import { getAuthenticatedUser } from "@/lib/supabase/server";
+import { createSupabaseServerClient } from "@/lib/supabase/server";
 
 export async function POST(request: NextRequest) {
-  const user = await getAuthenticatedUser();
-  if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const supabase = await createSupabaseServerClient();
+  if (!supabase) return NextResponse.json({ error: "Konfigurasi Supabase belum tersedia" }, { status: 503 });
+  const { data: { user }, error: authError } = await supabase.auth.getUser();
+  if (authError || !user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
 
   let body: unknown;
   try {
@@ -26,38 +24,32 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "URL atau konfigurasi klip tidak valid" }, { status: 400 });
   }
 
-  const jobId = randomUUID();
-  const projectId = randomUUID();
-  const now = new Date().toISOString();
-  const outputDir = path.join(process.cwd(), ".klipper-output", jobId);
-  try {
-    await mkdir(outputDir, { recursive: true });
-    await writeFile(path.join(outputDir, "status.json"), JSON.stringify({
-      id: jobId,
-      status: "queued",
-      progress: 0,
-      step: "Menunggu worker",
+  const { data: project, error: projectError } = await supabase
+    .from("video_projects")
+    .insert({
       owner_id: user.id,
-      updated_at: now,
-    }));
-  } catch {
-    return NextResponse.json({ error: "Gagal menyiapkan direktori pemrosesan" }, { status: 500 });
+      source_url: urlResult.data,
+      status: "queued",
+      settings: settingsResult.data,
+    })
+    .select("id")
+    .single();
+  if (projectError) {
+    console.error("Gagal membuat project klip di Supabase:", projectError);
+    return NextResponse.json({ error: "Gagal membuat project klip" }, { status: 500 });
   }
 
-  const worker = spawn(
-    "py",
-    [
-      "-3.12",
-      "scripts/video_worker.py",
-      "--job-id", jobId,
-      "--project-id", projectId,
-      "--owner-id", user.id,
-      "--url", urlResult.data,
-      "--settings", JSON.stringify(settingsResult.data),
-    ],
-    { cwd: process.cwd(), detached: true, stdio: "ignore", windowsHide: true },
-  );
-  worker.unref();
+  const { data: job, error: jobError } = await supabase
+    .from("processing_jobs")
+    .insert({ owner_id: user.id, project_id: project.id })
+    .select("id")
+    .single();
+  if (jobError) {
+    console.error("Gagal memasukkan job ke antrean Supabase:", jobError);
+    const { error: cleanupError } = await supabase.from("video_projects").delete().eq("id", project.id);
+    if (cleanupError) console.error("Gagal membersihkan project yang tidak memiliki job:", cleanupError);
+    return NextResponse.json({ error: "Gagal memasukkan job ke antrean" }, { status: 500 });
+  }
 
-  return NextResponse.json({ jobId, status: "queued" }, { status: 202 });
+  return NextResponse.json({ jobId: job.id, status: "queued" }, { status: 202 });
 }
