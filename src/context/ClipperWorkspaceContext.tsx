@@ -20,6 +20,8 @@ const defaultSettings: ClipSettings = {
   visualStyle: "vibrant",
   subtitleLanguage: "auto",
   subtitlePosition: "bottom",
+  transitionEffect: "shadow",
+  transitionPlacement: "clip_edges",
 };
 
 const Context = createContext<WorkspaceContextValue | null>(null);

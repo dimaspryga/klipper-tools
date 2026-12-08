@@ -422,7 +422,34 @@ def escape_filter_path(path):
     )
 
 
-def build_video_filter(dimensions, settings, subtitle_path=None):
+def transition_intervals(duration, placement, transition_points):
+    if placement not in {"clip_edges", "scene_cuts", "both"}:
+        raise ValueError(f"Lokasi transisi tidak didukung: {placement}")
+
+    intervals = []
+    if placement in {"clip_edges", "both"}:
+        edge_duration = min(0.45, duration)
+        intervals.extend([
+            (0.0, edge_duration),
+            (duration - edge_duration, duration),
+        ])
+    if placement in {"scene_cuts", "both"}:
+        intervals.extend(
+            (max(0.0, point - 0.2), min(duration, point + 0.2))
+            for point in transition_points
+            if 0 < point < duration
+        )
+
+    merged = []
+    for interval_start, interval_end in sorted(intervals):
+        if merged and interval_start <= merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], interval_end))
+        else:
+            merged.append((interval_start, interval_end))
+    return merged
+
+
+def build_video_filter(dimensions, settings, subtitle_path=None, duration=None, transition_points=None):
     width, height = dimensions
     video_filter = (
         f"scale={width}:{height}:force_original_aspect_ratio=increase,"
@@ -437,8 +464,32 @@ def build_video_filter(dimensions, settings, subtitle_path=None):
     elif visual_style == "clean":
         video_filter += ",eq=contrast=1.03:saturation=1.05"
 
+    transition_effect = settings.get("transitionEffect", "none")
+    if transition_effect not in {"none", "fire", "shadow"}:
+        raise ValueError(f"Efek transisi tidak didukung: {transition_effect}")
+    if transition_effect != "none" and duration is not None:
+        placement = settings.get("transitionPlacement", "clip_edges")
+        intervals = transition_intervals(duration, placement, transition_points or [])
+        if intervals:
+            expression = "+".join(
+                f"between(t,{interval_start:.3f},{interval_end:.3f})"
+                for interval_start, interval_end in intervals
+            )
+            if transition_effect == "fire":
+                video_filter += (
+                    ",colorbalance=rs=0.65:gs=0.18:bs=-0.25:"
+                    f"enable='{expression}'"
+                    ",eq=brightness=0.12:saturation=1.55:"
+                    f"enable='{expression}'"
+                )
+            else:
+                video_filter += (
+                    ",eq=brightness=-0.32:contrast=1.12:"
+                    f"enable='{expression}'"
+                )
+
     if subtitle_path:
-        font_size = max(20, min(27, round(height * 0.014)))
+        font_size = max(16, min(23, round(height * 0.012)))
         subtitle_position = settings.get("subtitlePosition", "bottom")
         alignment_by_position = {"top": 8, "center": 5, "bottom": 2}
         if subtitle_position not in alignment_by_position:
@@ -451,7 +502,7 @@ def build_video_filter(dimensions, settings, subtitle_path=None):
             "PrimaryColour=&H00FFFFFF,"
             "OutlineColour=&H00001A70,"
             "BackColour=&H80090912,"
-            "BorderStyle=1,Outline=3,Shadow=1,"
+            "BorderStyle=1,Outline=2,Shadow=1,"
             f"Alignment={alignment_by_position[subtitle_position]},MarginV={vertical_margin},"
             f"MarginL={horizontal_margin},MarginR={horizontal_margin},Bold=1"
         )
@@ -504,8 +555,24 @@ def download_source(url, workdir, on_progress=None):
     return source, metadata
 
 
-def render_clip(ffmpeg, source, output, start, end, settings, dimensions, subtitle_path=None):
-    video_filter = build_video_filter(dimensions, settings, subtitle_path)
+def render_clip(
+    ffmpeg,
+    source,
+    output,
+    start,
+    end,
+    settings,
+    dimensions,
+    subtitle_path=None,
+    transition_points=None,
+):
+    video_filter = build_video_filter(
+        dimensions,
+        settings,
+        subtitle_path,
+        end - start,
+        transition_points,
+    )
     output_text = run_command(
         [
             ffmpeg,
@@ -573,6 +640,14 @@ def main():
     if subtitle_position not in {"top", "center", "bottom"}:
         raise ValueError(f"Posisi subtitle tidak didukung: {subtitle_position}")
     settings["subtitlePosition"] = subtitle_position
+    transition_effect = settings.get("transitionEffect", "shadow")
+    if transition_effect not in {"none", "fire", "shadow"}:
+        raise ValueError(f"Efek transisi tidak didukung: {transition_effect}")
+    settings["transitionEffect"] = transition_effect
+    transition_placement = settings.get("transitionPlacement", "clip_edges")
+    if transition_placement not in {"clip_edges", "scene_cuts", "both"}:
+        raise ValueError(f"Lokasi transisi tidak didukung: {transition_placement}")
+    settings["transitionPlacement"] = transition_placement
 
     ffmpeg = find_executable("FFMPEG_PATH", "ffmpeg")
     ffprobe = ffprobe_path(ffmpeg)
@@ -680,6 +755,11 @@ def main():
                 settings,
                 dimensions,
                 subtitle_path if has_audio else None,
+                [
+                    scene_time - start
+                    for scene_time in scene_times
+                    if start < scene_time < end
+                ],
             )
             check_cancelled()
             created.append({
@@ -706,6 +786,8 @@ def main():
                 "subtitleLanguage": subtitle_language,
                 "subtitlePosition": subtitle_position,
                 "visualStyle": visual_style,
+                "transitionEffect": transition_effect,
+                "transitionPlacement": transition_placement,
                 "clips": created,
             }, file_handle, ensure_ascii=False)
         write_status(args.job_id, args.owner_id, args.project_id, "completed", 100, "Selesai")

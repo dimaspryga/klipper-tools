@@ -43,6 +43,8 @@ export const clipSettingsSchema = z.object({
   visualStyle: z.enum(["clean", "vibrant", "none"]).default("vibrant"),
   subtitleLanguage: z.enum(["auto", "id", "en"]).default("auto"),
   subtitlePosition: z.enum(["top", "center", "bottom"]).default("bottom"),
+  transitionEffect: z.enum(["none", "fire", "shadow"]).default("shadow"),
+  transitionPlacement: z.enum(["clip_edges", "scene_cuts", "both"]).default("clip_edges"),
 });
 
 export type ClipSettings = z.infer<typeof clipSettingsSchema>;

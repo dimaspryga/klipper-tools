@@ -217,6 +217,29 @@ export default function DashboardPage() {
                     options={["Vibrant", "Clean", "None"]}
                   />
                 </ControlSection>
+                <ControlSection title="Transisi video">
+                  <SelectControl
+                    label="Efek transisi"
+                    value={workspace.settings.transitionEffect}
+                    onChange={(value) => updateSetting("transitionEffect", value as "none" | "fire" | "shadow")}
+                    options={[
+                      { value: "none", label: "Tanpa efek" },
+                      { value: "fire", label: "Api / glow merah-oranye" },
+                      { value: "shadow", label: "Bayangan gelap" },
+                    ]}
+                  />
+                  <SelectControl
+                    label="Terapkan pada"
+                    value={workspace.settings.transitionPlacement}
+                    onChange={(value) => updateSetting("transitionPlacement", value as "clip_edges" | "scene_cuts" | "both")}
+                    options={[
+                      { value: "clip_edges", label: "Awal dan akhir klip" },
+                      { value: "scene_cuts", label: "Pergantian adegan" },
+                      { value: "both", label: "Keduanya" },
+                    ]}
+                  />
+                  <p className="text-[10px] text-zinc-500">Efek api berupa kilatan glow lokal, bukan footage api.</p>
+                </ControlSection>
               </aside>
             </motion.section>
           )}

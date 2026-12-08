@@ -17,6 +17,7 @@ from scripts.video_worker import (
     parse_silence_intervals,
     run_command,
     transcribe_source,
+    transition_intervals,
     write_clip_srt,
 )
 
@@ -104,7 +105,7 @@ class VideoWorkerTests(unittest.TestCase):
         self.assertIn("saturation=1.18", video_filter)
         self.assertIn("vignette=PI/5", video_filter)
         self.assertIn("subtitles=filename=", video_filter)
-        self.assertIn("FontSize=27", video_filter)
+        self.assertIn("FontSize=23", video_filter)
         self.assertIn("Alignment=2,MarginV=67", video_filter)
         self.assertIn("MarginL=65,MarginR=65", video_filter)
         self.assertIn("force_style=", video_filter)
@@ -118,6 +119,38 @@ class VideoWorkerTests(unittest.TestCase):
                     Path("captions.srt"),
                 )
                 self.assertIn(f"Alignment={alignment}", video_filter)
+
+    def test_transition_intervals_cover_clip_edges_and_detected_scenes(self):
+        self.assertEqual(
+            transition_intervals(10, "clip_edges", [5]),
+            [(0.0, 0.45), (9.55, 10)],
+        )
+        self.assertEqual(
+            transition_intervals(10, "scene_cuts", [0, 5, 10]),
+            [(4.8, 5.2)],
+        )
+        self.assertEqual(
+            transition_intervals(10, "both", [5]),
+            [(0.0, 0.45), (4.8, 5.2), (9.55, 10)],
+        )
+
+    def test_fire_and_shadow_filters_are_enabled_only_during_transitions(self):
+        fire_filter = build_video_filter(
+            (360, 640),
+            {"transitionEffect": "fire", "transitionPlacement": "scene_cuts"},
+            duration=10,
+            transition_points=[5],
+        )
+        shadow_filter = build_video_filter(
+            (360, 640),
+            {"transitionEffect": "shadow", "transitionPlacement": "clip_edges"},
+            duration=10,
+        )
+
+        self.assertIn("colorbalance=rs=0.65", fire_filter)
+        self.assertIn("between(t,4.800,5.200)", fire_filter)
+        self.assertIn("brightness=-0.32", shadow_filter)
+        self.assertIn("between(t,0.000,0.450)", shadow_filter)
 
     def test_transcription_accepts_auto_and_selected_language_modes(self):
         calls = {"transcribe_options": []}
