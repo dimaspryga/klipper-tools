@@ -189,6 +189,54 @@ class SupabaseWorkerTests(unittest.TestCase):
             "warning",
         )
 
+    def test_oversized_clip_is_saved_in_local_archive_without_failing_job(self):
+        clip = {
+            "mp4": "clip-1.mp4",
+            "title": "Clip title",
+            "hook": "Clip hook",
+            "aspectRatio": "9:16",
+            "duration": 20,
+            "srt": "subtitles/clip-1.srt",
+        }
+        response = supabase_worker.requests.Response()
+        response.status_code = 400
+        response._content = json.dumps({
+            "statusCode": "413",
+            "error": "Payload too large",
+            "code": "EntityTooLarge",
+        }).encode("utf-8")
+        upload_error = supabase_worker.requests.HTTPError("400 Client Error", response=response)
+        downloads_root = self.output_root / "Downloads" / "Klipper"
+
+        with (
+            patch.object(supabase_worker, "OUTPUT_ROOT", self.output_root),
+            patch.object(supabase_worker, "LOCAL_ARCHIVE_ROOT", downloads_root),
+            patch.object(supabase_worker.subprocess, "Popen", side_effect=self.fake_process([clip])),
+            patch.object(supabase_worker, "upload_file", side_effect=upload_error) as upload_file,
+            patch.object(supabase_worker, "update_job") as update_job,
+            patch.object(supabase_worker, "update_project") as update_project,
+            patch.object(supabase_worker, "api_request") as api_request,
+            patch.object(supabase_worker, "record_activity") as record_activity,
+            patch.object(supabase_worker, "read_job_control", return_value={"status": "rendering", "cancel_requested": False}),
+        ):
+            supabase_worker.process_job(self.job)
+
+        archive_path = downloads_root / "klipper-job-id.zip"
+        with zipfile.ZipFile(archive_path) as archive:
+            self.assertIn("clip-1.mp4", archive.namelist())
+            self.assertIn("subtitles/clip-1.srt", archive.namelist())
+        self.assertEqual(upload_file.call_count, 1)
+        self.assertEqual(update_job.call_args.args[1]["status"], "completed")
+        self.assertEqual(update_job.call_args.args[1]["local_archive_path"], str(archive_path))
+        self.assertEqual(update_project.call_args.args[1]["status"], "completed")
+        api_request.assert_not_called()
+        record_activity.assert_any_call(
+            "job-id",
+            "owner-id",
+            "Klip 1/1 melewati batas ukuran Supabase; semua hasil akan disimpan dalam ZIP lokal.",
+            "warning",
+        )
+
     def test_local_archive_open_endpoint_opens_only_saved_job_archive(self):
         job_id = "d3676280-5e29-44ac-b99f-06e01892f356"
         downloads_root = self.output_root / "Downloads" / "Klipper"

@@ -386,6 +386,7 @@ def process_job(job):
         record_activity(job_id, owner_id, "Render selesai. Mulai mengunggah file hasil.")
 
         clip_rows = []
+        output_file_too_large = False
         archive_path = output_dir / f"klipper-{job_id}.zip"
         archive_storage_path = f"{owner_id}/{job_id}/archive.zip"
         with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as archive:
@@ -395,10 +396,38 @@ def process_job(job):
                 video_name = str(clip["mp4"])
                 video_path = output_dir / video_name
                 video_storage_path = f"{owner_id}/{job_id}/{video_name}"
-                record_activity(job_id, owner_id, f"Mengunggah klip {index}/{len(clips)} ke Supabase Storage.")
-                upload_file(video_path, video_storage_path, "video/mp4")
-                uploaded_paths.append(video_storage_path)
                 archive.write(video_path, video_name)
+
+                subtitle_path = None
+                subtitle_storage_path = None
+                subtitle_name = clip.get("srt")
+                if subtitle_name:
+                    subtitle_path = output_dir / subtitle_name
+                    if not subtitle_path.is_file():
+                        raise RuntimeError(f"File subtitle tidak ditemukan: {subtitle_name}")
+                    subtitle_storage_path = f"{owner_id}/{job_id}/{subtitle_name}"
+                    archive.write(subtitle_path, subtitle_name)
+
+                record_activity(job_id, owner_id, f"Mengunggah klip {index}/{len(clips)} ke Supabase Storage.")
+                try:
+                    upload_file(video_path, video_storage_path, "video/mp4")
+                    uploaded_paths.append(video_storage_path)
+                except requests.HTTPError as error:
+                    if not is_storage_size_limit_error(error):
+                        raise
+                    output_file_too_large = True
+                    record_activity(
+                        job_id,
+                        owner_id,
+                        f"Klip {index}/{len(clips)} melewati batas ukuran Supabase; semua hasil akan disimpan dalam ZIP lokal.",
+                        "warning",
+                    )
+                    logger.warning(
+                        "Klip %s untuk job %s melewati batas ukuran Supabase; beralih ke arsip lokal.",
+                        video_name,
+                        job_id,
+                    )
+                    continue
 
                 clip_row = {
                     "owner_id": owner_id,
@@ -412,45 +441,62 @@ def process_job(job):
                     "storage_path": video_storage_path,
                 }
 
-                subtitle_name = clip.get("srt")
                 if subtitle_name:
-                    subtitle_path = output_dir / subtitle_name
-                    if not subtitle_path.is_file():
-                        raise RuntimeError(f"File subtitle tidak ditemukan: {subtitle_name}")
-                    subtitle_storage_path = f"{owner_id}/{job_id}/{subtitle_name}"
                     record_activity(job_id, owner_id, f"Mengunggah subtitle klip {index}/{len(clips)}.")
-                    upload_file(subtitle_path, subtitle_storage_path, "application/x-subrip")
-                    uploaded_paths.append(subtitle_storage_path)
-                    archive.write(subtitle_path, subtitle_name)
-                    clip_row["caption_srt_id"] = subtitle_storage_path
+                    try:
+                        upload_file(subtitle_path, subtitle_storage_path, "application/x-subrip")
+                        uploaded_paths.append(subtitle_storage_path)
+                        clip_row["caption_srt_id"] = subtitle_storage_path
+                    except requests.HTTPError as error:
+                        if not is_storage_size_limit_error(error):
+                            raise
+                        output_file_too_large = True
+                        record_activity(
+                            job_id,
+                            owner_id,
+                            f"Subtitle klip {index}/{len(clips)} melewati batas ukuran Supabase; tersedia di ZIP lokal.",
+                            "warning",
+                        )
 
                 clip_rows.append(clip_row)
 
         ensure_job_not_cancelled(job_id)
-        record_activity(job_id, owner_id, "Mengunggah arsip ZIP.")
-        try:
-            upload_file(archive_path, archive_storage_path, "application/zip")
-            uploaded_paths.append(archive_storage_path)
-        except requests.HTTPError as error:
-            if not is_storage_size_limit_error(error):
-                raise
+        if output_file_too_large:
             local_archive_path = save_local_archive(archive_path, job_id)
             update_job(job_id, {"local_archive_path": str(local_archive_path)})
             record_activity(
                 job_id,
                 owner_id,
-                f"ZIP melebihi batas ukuran Supabase; tersimpan di PC worker: {local_archive_path}",
+                f"File hasil melewati batas ukuran Supabase; ZIP lengkap tersimpan di PC worker: {local_archive_path}",
                 "warning",
             )
-            logger.warning("Arsip job %s disimpan lokal di %s karena melewati batas Supabase.", job_id, local_archive_path)
+            logger.warning("Hasil job %s disimpan dalam arsip lokal di %s karena batas ukuran Supabase.", job_id, local_archive_path)
+        else:
+            record_activity(job_id, owner_id, "Mengunggah arsip ZIP.")
+            try:
+                upload_file(archive_path, archive_storage_path, "application/zip")
+                uploaded_paths.append(archive_storage_path)
+            except requests.HTTPError as error:
+                if not is_storage_size_limit_error(error):
+                    raise
+                local_archive_path = save_local_archive(archive_path, job_id)
+                update_job(job_id, {"local_archive_path": str(local_archive_path)})
+                record_activity(
+                    job_id,
+                    owner_id,
+                    f"ZIP melebihi batas ukuran Supabase; tersimpan di PC worker: {local_archive_path}",
+                    "warning",
+                )
+                logger.warning("Arsip job %s disimpan lokal di %s karena melewati batas Supabase.", job_id, local_archive_path)
         ensure_job_not_cancelled(job_id)
-        api_request(
-            "POST",
-            "/rest/v1/generated_clips",
-            json=clip_rows,
-            headers={"Prefer": "return=minimal"},
-        )
-        clips_inserted = True
+        if clip_rows:
+            api_request(
+                "POST",
+                "/rest/v1/generated_clips",
+                json=clip_rows,
+                headers={"Prefer": "return=minimal"},
+            )
+            clips_inserted = True
 
         ensure_job_not_cancelled(job_id)
         update_project(project_id, {
