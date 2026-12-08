@@ -491,12 +491,12 @@ def build_video_filter(dimensions, settings, subtitle_path=None, duration=None, 
                 )
 
     if subtitle_path:
-        font_size = max(16, min(18, round(height * 0.009375)))
+        font_size = max(16, min(16, round(height * 0.008333)))
         subtitle_position = settings.get("subtitlePosition", "bottom")
         alignment_by_position = {"top": 8, "center": 5, "bottom": 2}
         if subtitle_position not in alignment_by_position:
             raise ValueError(f"Posisi subtitle tidak didukung: {subtitle_position}")
-        vertical_margin = round(height * 0.052) if subtitle_position != "center" else 0
+        vertical_margin = round(height * 0.082) if subtitle_position != "center" else 0
         horizontal_margin = round(width * 0.06)
         subtitle_style = (
             "FontName=Arial,"
@@ -634,6 +634,10 @@ def main():
     if visual_style not in {"clean", "vibrant", "none"}:
         raise ValueError(f"Gaya visual tidak didukung: {visual_style}")
     settings["visualStyle"] = visual_style
+    subtitle_enabled = settings.get("subtitleEnabled", True)
+    if not isinstance(subtitle_enabled, bool):
+        raise ValueError("Opsi subtitle tidak valid.")
+    settings["subtitleEnabled"] = subtitle_enabled
     subtitle_language = settings.get("subtitleLanguage", "auto")
     if subtitle_language not in {"auto", "id", "en"}:
         raise ValueError(f"Bahasa subtitle tidak didukung: {subtitle_language}")
@@ -713,7 +717,7 @@ def main():
 
         transcript = []
         transcript_language = None
-        if has_audio:
+        if subtitle_enabled and has_audio:
             write_status(
                 args.job_id,
                 args.owner_id,
@@ -738,7 +742,8 @@ def main():
             output = output_dir / filename
             subtitle_filename = f"clip-{index}.srt"
             subtitle_path = subtitles_dir / subtitle_filename
-            write_clip_srt(transcript, start, end, subtitle_path)
+            if subtitle_enabled and has_audio:
+                write_clip_srt(transcript, start, end, subtitle_path)
 
             write_status(
                 args.job_id,
@@ -756,7 +761,7 @@ def main():
                 end,
                 settings,
                 dimensions,
-                subtitle_path if has_audio else None,
+                subtitle_path if subtitle_enabled and has_audio else None,
                 [
                     scene_time - start
                     for scene_time in scene_times
@@ -773,7 +778,7 @@ def main():
                 "sourceStart": round(start, 3),
                 "sourceEnd": round(end, 3),
                 "mp4": filename,
-                "srt": f"subtitles/{subtitle_filename}" if has_audio else None,
+                "srt": f"subtitles/{subtitle_filename}" if subtitle_enabled and has_audio else None,
                 "createdAt": datetime.now(timezone.utc).isoformat(),
             })
 
@@ -785,6 +790,7 @@ def main():
                 "duration": round(duration),
                 "analysis": "rule-based-audio-activity-and-scene-changes",
                 "transcriptionLanguage": transcript_language,
+                "subtitleEnabled": subtitle_enabled,
                 "subtitleLanguage": subtitle_language,
                 "subtitlePosition": subtitle_position,
                 "visualStyle": visual_style,

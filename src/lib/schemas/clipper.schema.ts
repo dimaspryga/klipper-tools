@@ -41,6 +41,7 @@ export const clipSettingsSchema = z.object({
   aspectRatio: aspectRatioSchema,
   punchZoom: z.boolean(),
   visualStyle: z.enum(["clean", "vibrant", "none"]).default("vibrant"),
+  subtitleEnabled: z.boolean().default(true),
   subtitleLanguage: z.enum(["auto", "id", "en"]).default("auto"),
   subtitlePosition: z.enum(["top", "center", "bottom"]).default("bottom"),
   transitionEffect: z.enum(["none", "fire", "shadow"]).default("shadow"),

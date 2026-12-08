@@ -105,8 +105,8 @@ class VideoWorkerTests(unittest.TestCase):
         self.assertIn("saturation=1.18", video_filter)
         self.assertIn("vignette=PI/5", video_filter)
         self.assertIn("subtitles=filename=", video_filter)
-        self.assertIn("FontSize=18", video_filter)
-        self.assertIn("Alignment=2,MarginV=100", video_filter)
+        self.assertIn("FontSize=16", video_filter)
+        self.assertIn("Alignment=2,MarginV=157", video_filter)
         self.assertIn("MarginL=65,MarginR=65", video_filter)
         self.assertIn("force_style=", video_filter)
 
@@ -119,6 +119,14 @@ class VideoWorkerTests(unittest.TestCase):
                     Path("captions.srt"),
                 )
                 self.assertIn(f"Alignment={alignment}", video_filter)
+
+    def test_no_subtitle_filter_skips_subtitle_rendering(self):
+        video_filter = build_video_filter(
+            (1080, 1920),
+            {"visualStyle": "none", "subtitleEnabled": False},
+        )
+
+        self.assertNotIn("subtitles=", video_filter)
 
     def test_transition_intervals_cover_clip_edges_and_detected_scenes(self):
         self.assertEqual(

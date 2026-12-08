@@ -18,6 +18,7 @@ const defaultSettings: ClipSettings = {
   aspectRatio: "9:16",
   punchZoom: true,
   visualStyle: "vibrant",
+  subtitleEnabled: true,
   subtitleLanguage: "auto",
   subtitlePosition: "bottom",
   transitionEffect: "shadow",

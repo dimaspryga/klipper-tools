@@ -186,27 +186,36 @@ export default function DashboardPage() {
                   </p>
                 </ControlSection>
                 <ControlSection title="Subtitle">
-                  <SelectControl
-                    label="Bahasa ucapan"
-                    value={workspace.settings.subtitleLanguage}
-                    onChange={(value) => updateSetting("subtitleLanguage", value as "auto" | "id" | "en")}
-                    options={[
-                      { value: "auto", label: "Otomatis" },
-                      { value: "id", label: "Indonesia" },
-                      { value: "en", label: "English" },
-                    ]}
+                  <Toggle
+                    label="Dengan subtitle"
+                    checked={workspace.settings.subtitleEnabled}
+                    onChange={(value) => updateSetting("subtitleEnabled", value)}
                   />
-                  <SelectControl
-                    label="Posisi subtitle"
-                    value={workspace.settings.subtitlePosition}
-                    onChange={(value) => updateSetting("subtitlePosition", value as "top" | "center" | "bottom")}
-                    options={[
-                      { value: "top", label: "Atas" },
-                      { value: "center", label: "Tengah" },
-                      { value: "bottom", label: "Bawah" },
-                    ]}
-                  />
-                  <p className="text-[10px] text-zinc-500">Pilih bahasa yang diucapkan di video; pilihan bahasa tidak menerjemahkan ucapan.</p>
+                  {workspace.settings.subtitleEnabled && (
+                    <>
+                      <SelectControl
+                        label="Bahasa ucapan"
+                        value={workspace.settings.subtitleLanguage}
+                        onChange={(value) => updateSetting("subtitleLanguage", value as "auto" | "id" | "en")}
+                        options={[
+                          { value: "auto", label: "Otomatis" },
+                          { value: "id", label: "Indonesia" },
+                          { value: "en", label: "English" },
+                        ]}
+                      />
+                      <SelectControl
+                        label="Posisi subtitle"
+                        value={workspace.settings.subtitlePosition}
+                        onChange={(value) => updateSetting("subtitlePosition", value as "top" | "center" | "bottom")}
+                        options={[
+                          { value: "top", label: "Atas" },
+                          { value: "center", label: "Tengah" },
+                          { value: "bottom", label: "Bawah" },
+                        ]}
+                      />
+                      <p className="text-[10px] text-zinc-500">Pilih bahasa yang diucapkan di video; pilihan bahasa tidak menerjemahkan ucapan.</p>
+                    </>
+                  )}
                 </ControlSection>
                 <ControlSection title="Render">
                   <Toggle label="Zoom perlahan" checked={workspace.settings.punchZoom} onChange={(value) => updateSetting("punchZoom", value)} />
