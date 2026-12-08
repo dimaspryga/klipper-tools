@@ -438,8 +438,12 @@ def build_video_filter(dimensions, settings, subtitle_path=None):
         video_filter += ",eq=contrast=1.03:saturation=1.05"
 
     if subtitle_path:
-        font_size = max(30, min(46, round(height * 0.024)))
-        vertical_margin = max(36, round(height * 0.045))
+        font_size = max(20, min(27, round(height * 0.014)))
+        subtitle_position = settings.get("subtitlePosition", "bottom")
+        alignment_by_position = {"top": 8, "center": 5, "bottom": 2}
+        if subtitle_position not in alignment_by_position:
+            raise ValueError(f"Posisi subtitle tidak didukung: {subtitle_position}")
+        vertical_margin = round(height * 0.035) if subtitle_position != "center" else 0
         horizontal_margin = round(width * 0.06)
         subtitle_style = (
             "FontName=Arial,"
@@ -448,7 +452,7 @@ def build_video_filter(dimensions, settings, subtitle_path=None):
             "OutlineColour=&H00001A70,"
             "BackColour=&H80090912,"
             "BorderStyle=1,Outline=3,Shadow=1,"
-            f"Alignment=2,MarginV={vertical_margin},"
+            f"Alignment={alignment_by_position[subtitle_position]},MarginV={vertical_margin},"
             f"MarginL={horizontal_margin},MarginR={horizontal_margin},Bold=1"
         )
         escaped_path = escape_filter_path(subtitle_path)
@@ -565,6 +569,10 @@ def main():
     if subtitle_language not in {"auto", "id", "en"}:
         raise ValueError(f"Bahasa subtitle tidak didukung: {subtitle_language}")
     settings["subtitleLanguage"] = subtitle_language
+    subtitle_position = settings.get("subtitlePosition", "bottom")
+    if subtitle_position not in {"top", "center", "bottom"}:
+        raise ValueError(f"Posisi subtitle tidak didukung: {subtitle_position}")
+    settings["subtitlePosition"] = subtitle_position
 
     ffmpeg = find_executable("FFMPEG_PATH", "ffmpeg")
     ffprobe = ffprobe_path(ffmpeg)
@@ -696,6 +704,7 @@ def main():
                 "analysis": "rule-based-audio-activity-and-scene-changes",
                 "transcriptionLanguage": transcript_language,
                 "subtitleLanguage": subtitle_language,
+                "subtitlePosition": subtitle_position,
                 "visualStyle": visual_style,
                 "clips": created,
             }, file_handle, ensure_ascii=False)

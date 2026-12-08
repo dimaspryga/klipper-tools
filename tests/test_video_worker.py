@@ -104,10 +104,20 @@ class VideoWorkerTests(unittest.TestCase):
         self.assertIn("saturation=1.18", video_filter)
         self.assertIn("vignette=PI/5", video_filter)
         self.assertIn("subtitles=filename=", video_filter)
-        self.assertIn("FontSize=46", video_filter)
-        self.assertIn("Alignment=2,MarginV=86", video_filter)
+        self.assertIn("FontSize=27", video_filter)
+        self.assertIn("Alignment=2,MarginV=67", video_filter)
         self.assertIn("MarginL=65,MarginR=65", video_filter)
         self.assertIn("force_style=", video_filter)
+
+    def test_subtitle_position_selects_top_middle_or_bottom_alignment(self):
+        for position, alignment in [("top", 8), ("center", 5), ("bottom", 2)]:
+            with self.subTest(position=position):
+                video_filter = build_video_filter(
+                    (1080, 1920),
+                    {"visualStyle": "none", "subtitlePosition": position},
+                    Path("captions.srt"),
+                )
+                self.assertIn(f"Alignment={alignment}", video_filter)
 
     def test_transcription_accepts_auto_and_selected_language_modes(self):
         calls = {"transcribe_options": []}

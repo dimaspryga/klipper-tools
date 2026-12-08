@@ -42,6 +42,7 @@ export const clipSettingsSchema = z.object({
   punchZoom: z.boolean(),
   visualStyle: z.enum(["clean", "vibrant", "none"]).default("vibrant"),
   subtitleLanguage: z.enum(["auto", "id", "en"]).default("auto"),
+  subtitlePosition: z.enum(["top", "center", "bottom"]).default("bottom"),
 });
 
 export type ClipSettings = z.infer<typeof clipSettingsSchema>;

@@ -19,6 +19,7 @@ const defaultSettings: ClipSettings = {
   punchZoom: true,
   visualStyle: "vibrant",
   subtitleLanguage: "auto",
+  subtitlePosition: "bottom",
 };
 
 const Context = createContext<WorkspaceContextValue | null>(null);

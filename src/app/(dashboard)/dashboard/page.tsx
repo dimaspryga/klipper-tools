@@ -126,14 +126,14 @@ export default function DashboardPage() {
     <div className="min-h-screen h-screen flex flex-col bg-[#090a0c]">
       <header className="h-14 shrink-0 border-b border-white/[0.07] px-4 flex items-center justify-between">
         <div className="flex items-center gap-3">
-          <div className="grid h-8 w-8 place-items-center rounded-lg bg-violet-500"><Sparkles size={16} /></div>
+          <div className="grid h-8 w-8 place-items-center rounded-lg bg-[#ff2d55]"><Sparkles size={16} /></div>
           <div><h1 className="text-sm font-semibold leading-4">Klipper</h1><p className="text-[10px] text-zinc-500">Local Rule-Based Clip Studio</p></div>
         </div>
         <div className="hidden md:flex items-center gap-2">
           <span className="rounded-full border border-white/10 px-2.5 py-1 text-[11px] text-zinc-400">{completedCount} klip</span>
-          <span className="rounded-full border border-emerald-500/20 bg-emerald-500/5 px-2.5 py-1 text-[11px] text-emerald-400">{processor.isPending ? "Job aktif" : "Siap"}</span>
+          <span className="rounded-full border border-[#ff2d55]/25 bg-[#ff2d55]/5 px-2.5 py-1 text-[11px] text-[#ff6b85]">{processor.isPending ? "Job aktif" : "Siap"}</span>
         </div>
-        <button onClick={() => signOut()} className="flex h-8 items-center gap-2 rounded-lg border border-white/10 px-3 text-xs text-zinc-300 hover:bg-white/5"><span className="grid h-5 w-5 place-items-center rounded-full bg-violet-500/30 text-[9px]">KO</span><LogOut size={13} /></button>
+        <button onClick={() => signOut()} className="flex h-8 items-center gap-2 rounded-lg border border-white/10 px-3 text-xs text-zinc-300 hover:bg-white/5"><span className="grid h-5 w-5 place-items-center rounded-full bg-[#ff2d55]/30 text-[9px]">KO</span><LogOut size={13} /></button>
       </header>
 
       <nav className="h-12 shrink-0 border-b border-white/[0.07] px-4 flex items-end">
@@ -143,7 +143,7 @@ export default function DashboardPage() {
         ] as const).map(([value, label, Icon]) => (
           <button key={value} onClick={() => setTab(value)} className="relative h-12 px-4 flex items-center gap-2 text-xs text-zinc-400">
             <Icon size={14} /><span>{label}</span>
-            {tab === value && <motion.div layoutId="tab-indicator" className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-violet-500" />}
+            {tab === value && <motion.div layoutId="tab-indicator" className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-[#ff2d55]" />}
           </button>
         ))}
       </nav>
@@ -162,12 +162,12 @@ export default function DashboardPage() {
                 </div>
                 <div className="mt-3 flex gap-2">
                   <div className="relative flex-1">
-                    <input value={workspace.youtubeUrl} onChange={(e) => workspace.setYoutubeUrl(e.target.value)} className={`h-11 w-full rounded-lg border bg-[#111216] px-3 pr-20 text-sm outline-none ${workspace.youtubeUrl && !validUrl ? "border-red-500/60" : "border-white/10 focus:border-violet-500"}`} placeholder="https://youtube.com/watch?v=..." />
+                    <input value={workspace.youtubeUrl} onChange={(e) => workspace.setYoutubeUrl(e.target.value)} className={`h-11 w-full rounded-lg border bg-[#111216] px-3 pr-20 text-sm outline-none ${workspace.youtubeUrl && !validUrl ? "border-[#ff2d55]/60" : "border-white/10 focus:border-[#ff2d55]"}`} placeholder="https://youtube.com/watch?v=..." />
                     {workspace.youtubeUrl && <button onClick={() => workspace.setYoutubeUrl("")} className="absolute right-10 top-0 h-11 px-2 text-xs text-zinc-500">Bersihkan</button>}
                     <button onClick={pasteClipboard} className="absolute right-1 top-1 h-9 w-8 rounded-md text-zinc-400 hover:bg-white/5" title="Tempel dari clipboard"><Clipboard size={14} /></button>
                   </div>
                 </div>
-                <button onClick={processVideo} disabled={processor.isPending} className="mt-2 h-11 shrink-0 rounded-lg bg-violet-500 text-sm font-semibold hover:bg-violet-400 disabled:opacity-60 flex items-center justify-center gap-2">
+                <button onClick={processVideo} disabled={processor.isPending} className="mt-2 h-11 shrink-0 rounded-lg bg-[#ff2d55] text-sm font-semibold hover:bg-[#ff526f] disabled:opacity-60 flex items-center justify-center gap-2">
                   {processor.isPending ? <><span className="h-4 w-4 animate-spin rounded-full border-2 border-white/30 border-t-white" />Memproses video...</> : <><WandSparkles size={16} />Analisis & Potong Klip Otomatis</>}
                 </button>
               </div>
@@ -196,6 +196,16 @@ export default function DashboardPage() {
                       { value: "en", label: "English" },
                     ]}
                   />
+                  <SelectControl
+                    label="Posisi subtitle"
+                    value={workspace.settings.subtitlePosition}
+                    onChange={(value) => updateSetting("subtitlePosition", value as "top" | "center" | "bottom")}
+                    options={[
+                      { value: "top", label: "Atas" },
+                      { value: "center", label: "Tengah" },
+                      { value: "bottom", label: "Bawah" },
+                    ]}
+                  />
                   <p className="text-[10px] text-zinc-500">Pilih bahasa yang diucapkan di video; pilihan bahasa tidak menerjemahkan ucapan.</p>
                 </ControlSection>
                 <ControlSection title="Render">
@@ -214,7 +224,7 @@ export default function DashboardPage() {
           {tab === "library" && (
             <motion.section key="library" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} className="h-full overflow-y-auto p-4 studio-grid">
               <div className="mb-3 flex gap-2">
-                <div className="relative flex-1"><Search className="absolute left-3 top-3 text-zinc-500" size={14} /><input value={search} onChange={(e) => setSearch(e.target.value)} className="h-10 w-full rounded-lg border border-white/10 bg-[#111216] pl-9 pr-3 text-xs outline-none focus:border-violet-500" placeholder="Cari judul atau hook..." /></div>
+                <div className="relative flex-1"><Search className="absolute left-3 top-3 text-zinc-500" size={14} /><input value={search} onChange={(e) => setSearch(e.target.value)} className="h-10 w-full rounded-lg border border-white/10 bg-[#111216] pl-9 pr-3 text-xs outline-none focus:border-[#ff2d55]" placeholder="Cari judul atau hook..." /></div>
                 <select value={ratioFilter} onChange={(event) => setRatioFilter(event.target.value as "all" | AspectRatio)} className="h-10 rounded-lg border border-white/10 bg-[#111216] px-3 text-xs">
                   <option value="all">Semua rasio</option>
                   <option value="9:16">9:16</option>
@@ -226,14 +236,14 @@ export default function DashboardPage() {
                   if (!jobId) return;
                   if (activeJob.data?.local_archive_path) openLocalArchive(jobId);
                   else window.open(`/api/clips/jobs/${jobId}/download`, "_blank", "noopener,noreferrer");
-                }} className="h-10 rounded-lg bg-violet-500 px-3 text-xs font-semibold">
+                }} className="h-10 rounded-lg bg-[#ff2d55] px-3 text-xs font-semibold">
                   {activeJob.data?.local_archive_path ? "Buka ZIP lokal" : "Download Semua (.ZIP)"}
                 </button>}
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 gap-3">
                 {filteredClips.map((clip) => (
                   <article key={clip.id} className="overflow-hidden rounded-xl border border-white/[0.08] bg-[#111216]">
-                    <div className="relative aspect-[9/10] bg-gradient-to-br from-violet-950 via-black to-cyan-950 flex items-center justify-center">
+                    <div className="relative aspect-[9/10] bg-gradient-to-br from-[#3b0711] via-black to-[#ff2d55]/20 flex items-center justify-center">
                       {clip.url ? (
                         <video src={clip.url} controls preload="metadata" className="absolute inset-0 h-full w-full object-cover" />
                       ) : (
@@ -266,7 +276,7 @@ export default function DashboardPage() {
       </main>
 
       <footer className="h-12 shrink-0 border-t border-white/[0.07] px-4 flex items-center justify-between text-[11px] text-zinc-500">
-        <div className="flex gap-4"><span className="text-emerald-400">● FFmpeg ready</span><span className="text-emerald-400">● Supabase ready</span></div>
+        <div className="flex gap-4"><span className="text-[#ff496c]">● FFmpeg ready</span><span className="text-[#ff496c]">● Supabase ready</span></div>
         <button onClick={() => downloadProject().catch((error) => toast.error(error instanceof Error ? error.message : "Export gagal"))} className="h-8 flex items-center gap-2 rounded-lg border border-white/10 px-3 text-zinc-300 hover:bg-white/5"><FolderArchive size={13} />Download Project Source (.ZIP)</button>
       </footer>
       {workspace.activeJobId && (
@@ -388,25 +398,25 @@ function ProcessingLoader({
       <motion.section
         initial={{ opacity: 0, scale: 0.96, y: 12 }}
         animate={{ opacity: 1, scale: 1, y: 0 }}
-        className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-violet-400/20 bg-[#101116] p-6 shadow-[0_0_80px_rgba(124,58,237,0.18)]"
+        className="relative max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-[#ff2d55]/20 bg-[#101116] p-6 shadow-[0_0_80px_rgba(255,45,85,0.18)]"
       >
-        <div className="pointer-events-none absolute -right-20 -top-20 h-48 w-48 rounded-full bg-violet-500/15 blur-3xl" />
+        <div className="pointer-events-none absolute -right-20 -top-20 h-48 w-48 rounded-full bg-[#ff2d55]/15 blur-3xl" />
         <div className="relative flex items-center gap-4">
-          <div className="relative grid h-14 w-14 shrink-0 place-items-center rounded-2xl border border-violet-400/20 bg-violet-500/10 text-violet-300">
+          <div className="relative grid h-14 w-14 shrink-0 place-items-center rounded-2xl border border-[#ff2d55]/20 bg-[#ff2d55]/10 text-[#ff6b85]">
             <motion.div
-              className="absolute inset-0 rounded-2xl border border-violet-400/50"
+              className="absolute inset-0 rounded-2xl border border-[#ff2d55]/50"
               animate={{ scale: [1, 1.18, 1], opacity: [0.7, 0, 0.7] }}
               transition={{ duration: 2, repeat: Infinity }}
             />
             <Activity size={25} />
             <motion.span
-              className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-cyan-300 shadow-[0_0_12px_#67e8f9]"
+              className="absolute -right-1 -top-1 h-2.5 w-2.5 rounded-full bg-[#ff8c9f] shadow-[0_0_12px_#ff2d55]"
               animate={{ opacity: [0.3, 1, 0.3] }}
               transition={{ duration: 1.2, repeat: Infinity }}
             />
           </div>
           <div>
-            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-violet-300">Local Clip Engine</p>
+            <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#ff6b85]">Local Clip Engine</p>
             <h2 className="mt-1 text-lg font-semibold">
               {status === "completed" ? "Pemrosesan selesai" : status === "failed" ? "Pemrosesan gagal" : status === "cancelled" ? "Job dibatalkan" : "Sedang memproses video"}
             </h2>
@@ -416,11 +426,11 @@ function ProcessingLoader({
         <div className="relative mt-6">
           <div className="mb-2 flex items-center justify-between text-xs">
             <span className="text-zinc-400">{step}</span>
-            <span className="font-mono text-violet-200">{Math.max(0, Math.min(100, progress))}%</span>
+            <span className="font-mono text-[#ffb0bd]">{Math.max(0, Math.min(100, progress))}%</span>
           </div>
           <div className="h-2 overflow-hidden rounded-full bg-white/[0.07]">
             <motion.div
-              className="h-full rounded-full bg-gradient-to-r from-violet-600 via-fuchsia-400 to-cyan-300 shadow-[0_0_18px_rgba(167,139,250,0.6)]"
+              className="h-full rounded-full bg-gradient-to-r from-[#c9183a] via-[#ff2d55] to-[#ff9cad] shadow-[0_0_18px_rgba(255,45,85,0.5)]"
               initial={{ width: 0 }}
               animate={{ width: `${Math.max(3, Math.min(100, progress))}%` }}
               transition={{ duration: 0.6, ease: "easeOut" }}
@@ -432,11 +442,11 @@ function ProcessingLoader({
               const isActive = activeStage === index;
               return (
                 <div key={stage.key} className={`flex items-center gap-3 text-xs ${isDone || isActive || (status === "completed" && activeStage < 0) ? "text-zinc-200" : "text-zinc-600"}`}>
-                  <span className={`grid h-5 w-5 place-items-center rounded-full border ${isDone ? "border-emerald-400/40 bg-emerald-400/10 text-emerald-300" : isActive ? "border-violet-400/40 bg-violet-400/10 text-violet-200" : "border-white/10"}`}>
+                  <span className={`grid h-5 w-5 place-items-center rounded-full border ${isDone ? "border-[#ff2d55]/40 bg-[#ff2d55]/10 text-[#ff6b85]" : isActive ? "border-[#ff2d55]/40 bg-[#ff2d55]/10 text-[#ffb0bd]" : "border-white/10"}`}>
                     {isDone || (status === "completed" && activeStage < 0) ? <Check size={12} /> : isActive ? <LoaderCircle size={12} className="animate-spin" /> : <span className="text-[9px]">{index + 1}</span>}
                   </span>
                   {stage.label}
-                  {isActive && <motion.span className="ml-auto flex gap-1" aria-hidden="true">{[0, 1, 2].map((dot) => <motion.i key={dot} className="h-1 w-1 rounded-full bg-violet-300" animate={{ opacity: [0.2, 1, 0.2] }} transition={{ duration: 1, delay: dot * 0.18, repeat: Infinity }} />)}</motion.span>}
+                  {isActive && <motion.span className="ml-auto flex gap-1" aria-hidden="true">{[0, 1, 2].map((dot) => <motion.i key={dot} className="h-1 w-1 rounded-full bg-[#ff6b85]" animate={{ opacity: [0.2, 1, 0.2] }} transition={{ duration: 1, delay: dot * 0.18, repeat: Infinity }} />)}</motion.span>}
                 </div>
               );
             })}
@@ -444,35 +454,35 @@ function ProcessingLoader({
         </div>
 
         {status === "queued" && (
-          <p className={`mt-4 rounded-lg border p-3 text-xs ${queueAge > 30_000 ? "border-amber-400/30 bg-amber-400/5 text-amber-200" : "border-white/10 bg-white/[0.03] text-zinc-300"}`}>
+          <p className={`mt-4 rounded-lg border p-3 text-xs ${queueAge > 30_000 ? "border-[#ff2d55]/30 bg-[#ff2d55]/5 text-[#ffb0bd]" : "border-white/10 bg-white/[0.03] text-zinc-300"}`}>
             {queueAge > 30_000
               ? "Job masih antre. Worker lokal belum mengambilnya—pastikan terminal yang menjalankan scripts/supabase_worker.py aktif."
               : "Job menunggu worker lokal. Pastikan komputer worker menyala dan terhubung ke internet."}
           </p>
         )}
         {status === "cancelling" && (
-          <p className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/5 p-3 text-xs text-amber-200">
+          <p className="mt-4 rounded-lg border border-[#ff2d55]/30 bg-[#ff2d55]/5 p-3 text-xs text-[#ffb0bd]">
             Perintah stop sudah dikirim. Worker perlu aktif untuk menghentikan proses; jika komputer worker offline, pembatalan belum terkonfirmasi.
           </p>
         )}
         {workerMayBeStalled && (
-          <p className="mt-4 rounded-lg border border-amber-400/30 bg-amber-400/5 p-3 text-xs text-amber-200">
+          <p className="mt-4 rounded-lg border border-[#ff2d55]/30 bg-[#ff2d55]/5 p-3 text-xs text-[#ffb0bd]">
             Tidak ada heartbeat worker lebih dari satu menit. Proses mungkin macet atau worker terputus; periksa log di komputer worker atau kirim perintah stop.
           </p>
         )}
-        {error && <p className="mt-3 rounded-lg border border-red-400/30 bg-red-400/5 p-3 text-xs text-red-200">{error}</p>}
+        {error && <p className="mt-3 rounded-lg border border-[#ff2d55]/30 bg-[#ff2d55]/5 p-3 text-xs text-[#ffb0bd]">{error}</p>}
         {queryError && (
-          <div className="mt-3 rounded-lg border border-red-400/30 bg-red-400/5 p-3 text-xs text-red-200">
+          <div className="mt-3 rounded-lg border border-[#ff2d55]/30 bg-[#ff2d55]/5 p-3 text-xs text-[#ffb0bd]">
             Gagal memuat status/log: {queryError}
             <button onClick={onRetry} className="ml-2 underline">Coba lagi</button>
           </div>
         )}
         {localArchivePath && status === "completed" && (
-          <div className="mt-4 rounded-lg border border-emerald-400/30 bg-emerald-400/5 p-3 text-xs text-emerald-100">
+          <div className="mt-4 rounded-lg border border-[#ff2d55]/30 bg-[#ff2d55]/5 p-3 text-xs text-[#ffe0e6]">
             <p>ZIP disimpan di PC worker:</p>
-            <code className="mt-1 block break-all text-[11px] text-emerald-200">{localArchivePath}</code>
+            <code className="mt-1 block break-all text-[11px] text-[#ffb0bd]">{localArchivePath}</code>
             <div className="mt-3 flex flex-wrap gap-2">
-              <button onClick={() => openLocalArchive(jobId)} className="h-8 rounded-md bg-emerald-400/15 px-3 font-semibold hover:bg-emerald-400/25">
+              <button onClick={() => openLocalArchive(jobId)} className="h-8 rounded-md bg-[#ff2d55]/15 px-3 font-semibold hover:bg-[#ff2d55]/25">
                 Buka di File Explorer
               </button>
               <button
@@ -498,7 +508,7 @@ function ProcessingLoader({
                 <time className="shrink-0 font-mono text-zinc-500">
                   {new Date(event.created_at).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit", second: "2-digit" })}
                 </time>
-                <span className={event.level === "error" ? "text-red-300" : event.level === "warning" ? "text-amber-200" : "text-zinc-300"}>
+                <span className={event.level === "error" ? "text-[#ff6b85]" : event.level === "warning" ? "text-[#ff9cad]" : "text-zinc-300"}>
                   {event.message}
                 </span>
               </li>
@@ -516,7 +526,7 @@ function ProcessingLoader({
             <button
               onClick={onCancel}
               disabled={cancelPending || cancelRequested}
-              className="h-9 rounded-lg border border-red-400/30 bg-red-400/10 px-4 text-xs font-semibold text-red-200 hover:bg-red-400/20 disabled:cursor-not-allowed disabled:opacity-50"
+              className="h-9 rounded-lg border border-[#ff2d55]/30 bg-[#ff2d55]/10 px-4 text-xs font-semibold text-[#ffb0bd] hover:bg-[#ff2d55]/20 disabled:cursor-not-allowed disabled:opacity-50"
             >
               {cancelPending ? "Mengirim perintah stop..." : cancelRequested ? "Menunggu worker berhenti..." : "Stop pemrosesan"}
             </button>
@@ -544,7 +554,7 @@ function SelectControl({ label, value, onChange, options }: { label: string; val
 }
 
 function Toggle({ label, checked, onChange }: { label: string; checked: boolean; onChange: (value: boolean) => void }) {
-  return <button type="button" onClick={() => onChange(!checked)} className="flex h-9 items-center justify-between rounded-md border border-white/10 px-2 text-[10px] text-zinc-400"><span>{label}</span><span className={`h-4 w-7 rounded-full p-0.5 transition ${checked ? "bg-violet-500" : "bg-zinc-700"}`}><span className={`block h-3 w-3 rounded-full bg-white transition ${checked ? "translate-x-3" : ""}`} /></span></button>;
+  return <button type="button" onClick={() => onChange(!checked)} className="flex h-9 items-center justify-between rounded-md border border-white/10 px-2 text-[10px] text-zinc-400"><span>{label}</span><span className={`h-4 w-7 rounded-full p-0.5 transition ${checked ? "bg-[#ff2d55]" : "bg-zinc-700"}`}><span className={`block h-3 w-3 rounded-full bg-white transition ${checked ? "translate-x-3" : ""}`} /></span></button>;
 }
 
 function ActionButton({ icon, label, onClick }: { icon: React.ReactNode; label: string; onClick?: () => void }) {
