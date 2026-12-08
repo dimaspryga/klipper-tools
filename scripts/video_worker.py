@@ -428,14 +428,14 @@ def transition_intervals(duration, placement, transition_points):
 
     intervals = []
     if placement in {"clip_edges", "both"}:
-        edge_duration = min(0.45, duration)
+        edge_duration = min(1.0, duration)
         intervals.extend([
             (0.0, edge_duration),
             (duration - edge_duration, duration),
         ])
     if placement in {"scene_cuts", "both"}:
         intervals.extend(
-            (max(0.0, point - 0.2), min(duration, point + 0.2))
+            (max(0.0, point - 0.35), min(duration, point + 0.35))
             for point in transition_points
             if 0 < point < duration
         )
@@ -477,24 +477,26 @@ def build_video_filter(dimensions, settings, subtitle_path=None, duration=None, 
             )
             if transition_effect == "fire":
                 video_filter += (
-                    ",colorbalance=rs=0.65:gs=0.18:bs=-0.25:"
+                    ",colorbalance=rs=0.95:gs=0.35:bs=-0.45:"
                     f"enable='{expression}'"
-                    ",eq=brightness=0.12:saturation=1.55:"
+                    ",eq=brightness=0.22:saturation=1.85:"
                     f"enable='{expression}'"
                 )
             else:
                 video_filter += (
-                    ",eq=brightness=-0.32:contrast=1.12:"
+                    ",eq=brightness=-0.55:contrast=1.28:"
+                    f"enable='{expression}'"
+                    ",vignette=PI/4:"
                     f"enable='{expression}'"
                 )
 
     if subtitle_path:
-        font_size = max(16, min(23, round(height * 0.012)))
+        font_size = max(16, min(18, round(height * 0.009375)))
         subtitle_position = settings.get("subtitlePosition", "bottom")
         alignment_by_position = {"top": 8, "center": 5, "bottom": 2}
         if subtitle_position not in alignment_by_position:
             raise ValueError(f"Posisi subtitle tidak didukung: {subtitle_position}")
-        vertical_margin = round(height * 0.035) if subtitle_position != "center" else 0
+        vertical_margin = round(height * 0.052) if subtitle_position != "center" else 0
         horizontal_margin = round(width * 0.06)
         subtitle_style = (
             "FontName=Arial,"

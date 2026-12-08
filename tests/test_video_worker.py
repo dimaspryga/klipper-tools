@@ -105,8 +105,8 @@ class VideoWorkerTests(unittest.TestCase):
         self.assertIn("saturation=1.18", video_filter)
         self.assertIn("vignette=PI/5", video_filter)
         self.assertIn("subtitles=filename=", video_filter)
-        self.assertIn("FontSize=23", video_filter)
-        self.assertIn("Alignment=2,MarginV=67", video_filter)
+        self.assertIn("FontSize=18", video_filter)
+        self.assertIn("Alignment=2,MarginV=100", video_filter)
         self.assertIn("MarginL=65,MarginR=65", video_filter)
         self.assertIn("force_style=", video_filter)
 
@@ -123,15 +123,15 @@ class VideoWorkerTests(unittest.TestCase):
     def test_transition_intervals_cover_clip_edges_and_detected_scenes(self):
         self.assertEqual(
             transition_intervals(10, "clip_edges", [5]),
-            [(0.0, 0.45), (9.55, 10)],
+            [(0.0, 1.0), (9.0, 10)],
         )
         self.assertEqual(
             transition_intervals(10, "scene_cuts", [0, 5, 10]),
-            [(4.8, 5.2)],
+            [(4.65, 5.35)],
         )
         self.assertEqual(
             transition_intervals(10, "both", [5]),
-            [(0.0, 0.45), (4.8, 5.2), (9.55, 10)],
+            [(0.0, 1.0), (4.65, 5.35), (9.0, 10)],
         )
 
     def test_fire_and_shadow_filters_are_enabled_only_during_transitions(self):
@@ -147,10 +147,11 @@ class VideoWorkerTests(unittest.TestCase):
             duration=10,
         )
 
-        self.assertIn("colorbalance=rs=0.65", fire_filter)
-        self.assertIn("between(t,4.800,5.200)", fire_filter)
-        self.assertIn("brightness=-0.32", shadow_filter)
-        self.assertIn("between(t,0.000,0.450)", shadow_filter)
+        self.assertIn("colorbalance=rs=0.95", fire_filter)
+        self.assertIn("between(t,4.650,5.350)", fire_filter)
+        self.assertIn("brightness=-0.55", shadow_filter)
+        self.assertIn("vignette=PI/4", shadow_filter)
+        self.assertIn("between(t,0.000,1.000)", shadow_filter)
 
     def test_transcription_accepts_auto_and_selected_language_modes(self):
         calls = {"transcribe_options": []}
